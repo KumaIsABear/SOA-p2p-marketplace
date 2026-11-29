@@ -53,6 +53,7 @@ public static class GatewayRouteRegistry {
             CreateProtectedRoute("mkt-06-my-listings", MarketplaceCluster, "GET", "/api/v1/marketplace/my-listings", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("mkt-07-history", MarketplaceCluster, "GET", "/api/v1/marketplace/history", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("mkt-08-get-trade", MarketplaceCluster, "GET", "/api/v1/marketplace/trades/{tradeId}", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("mkt-09-price-policy", MarketplaceCluster, "GET", "/api/v1/marketplace/price-policies/{templateId}", GatewayPolicies.PlayerOnly, "Player"),
 
             CreateProtectedRoute("adm-01-analytics", AdminCluster, "GET", "/api/v1/admin/analytics", GatewayPolicies.GmOnly, "GM"),
             CreateProtectedRoute("adm-02-analytics-history", AdminCluster, "GET", "/api/v1/admin/analytics/history", GatewayPolicies.GmOnly, "GM"),

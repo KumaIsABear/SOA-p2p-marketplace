@@ -28,7 +28,7 @@ export function getTemplateName(templateId) {
   return found ? found.name : "";
 }
 
-export const ENDPOINTS = {
+export const ENDPOINTS = {  
   authDemoConfig: "/demo-config",
   authLogin: "/api/v1/auth/login",
   authGoogle: "/api/v1/auth/google",
@@ -51,6 +51,7 @@ export const ENDPOINTS = {
   listingBuy: (id) => `/api/v1/marketplace/listings/${encodeURIComponent(id)}/purchase`,
   tradesMine: "/api/v1/marketplace/history",
   tradeDetail: (id) => `/api/v1/marketplace/trades/${encodeURIComponent(id)}`,
+  pricePolicy: (templateId) => `/api/v1/marketplace/price-policies/${encodeURIComponent(templateId)}`,
 
   adminAnalytics: "/api/v1/admin/analytics",
   adminAnalyticsHistory: "/api/v1/admin/analytics/history",

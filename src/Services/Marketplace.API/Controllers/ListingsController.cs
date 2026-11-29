@@ -16,15 +16,28 @@ public sealed class ListingsController : ControllerBase
     private readonly IListingCommandService _commandService;
     private readonly ICatalogQueryService _catalogQueryService;
     private readonly IPurchaseService _purchaseService;
+    private readonly IPricePolicyProvider _pricePolicyProvider;
 
     public ListingsController(
         IListingCommandService commandService,
         ICatalogQueryService catalogQueryService,
-        IPurchaseService purchaseService)
+        IPurchaseService purchaseService,
+        IPricePolicyProvider pricePolicyProvider)
     {
         _commandService = commandService;
         _catalogQueryService = catalogQueryService;
         _purchaseService = purchaseService;
+        _pricePolicyProvider = pricePolicyProvider;
+    }
+
+    [HttpGet("price-policies/{templateId:guid}")]
+    public async Task<ActionResult<PricePolicySnapshot>> GetPricePolicy(
+        [FromRoute] Guid templateId,
+        CancellationToken ct)
+    {
+        GetAuthenticatedUserId();
+        var policy = await _pricePolicyProvider.GetRequiredPolicyAsync(templateId, ct);
+        return Ok(policy);
     }
 
     [HttpGet("listings")]

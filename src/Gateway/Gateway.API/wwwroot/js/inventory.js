@@ -61,9 +61,9 @@ export function createInventoryModule(appCtx) {
   function openCreateListingModal(item) {
     const itemId = item.itemId;
     const quantity = Number(item.quantity ?? 1);
-    const defaultUnitPrice = 1000;
     let currentKey = newUuid();
     let pendingPollTimer = null;
+    let activePolicy = null;
 
     const modalBody = openModal(
       `Đăng bán vật phẩm (MKT-01) — ${item.name}`,
@@ -76,6 +76,10 @@ export function createInventoryModule(appCtx) {
           ${renderIdChip(itemId, "itemId")}
           ${renderIdChip(item.templateId, "templateId")}
         </div>
+      </div>
+
+      <div id="pricePolicyBox" class="fee-preview">
+        <div class="text-muted"><span class="spinner"></span> Đang tải biên độ giá hiện hành...</div>
       </div>
 
       <form id="createListingForm">
@@ -92,7 +96,8 @@ export function createInventoryModule(appCtx) {
           </div>
           <div class="form-group">
             <label for="listUnitPrice">Đơn giá — unitPrice (Gem / 1 item)</label>
-            <input id="listUnitPrice" type="number" min="1" step="1" required value="${escapeHtml(defaultUnitPrice)}" />
+            <input id="listUnitPrice" type="number" min="1" step="1" required value="" placeholder="Đang tải giá gợi ý..." />
+            <div id="priceRangeHint" style="font-size:12px;"></div>
           </div>
         </div>
 
@@ -133,14 +138,88 @@ export function createInventoryModule(appCtx) {
 
     const priceInput = modalBody.querySelector("#listUnitPrice");
     const qtyInput = modalBody.querySelector("#listQuantity");
+    const policyBox = modalBody.querySelector("#pricePolicyBox");
+    const rangeHint = modalBody.querySelector("#priceRangeHint");
+
+    const updateRangeHint = () => {
+      if (!activePolicy || !rangeHint) return;
+      const val = Number(priceInput.value);
+      if (!Number.isInteger(val) || val < 1) {
+        rangeHint.innerHTML = "";
+        return;
+      }
+      if (val < activePolicy.minUnitPrice || val > activePolicy.maxUnitPrice) {
+        rangeHint.innerHTML = `<span class="text-warning">⚠ Ngoài biên độ [${formatGem(activePolicy.minUnitPrice)} – ${formatGem(activePolicy.maxUnitPrice)}] Gem (bấm Đăng bán để test 422 PRICE_OUT_OF_BOUNDS).</span>`;
+      } else {
+        rangeHint.innerHTML = `<span class="text-success">✓ Đơn giá hợp lệ trong biên độ cho phép.</span>`;
+      }
+    };
+
     const updateFeePreview = () => {
       const { gross, fee, net } = computeListingFeeBigInt(priceInput.value, qtyInput.value);
       modalBody.querySelector("#previewGross").textContent = `${formatGem(gross)} Gem`;
       modalBody.querySelector("#previewFee").textContent = `-${formatGem(fee)} Gem`;
       modalBody.querySelector("#previewNet").textContent = `${formatGem(net)} Gem`;
+      updateRangeHint();
     };
-    updateFeePreview();
+
     priceInput.addEventListener("input", updateFeePreview);
+
+    const loadPolicy = async () => {
+      const res = await apiRequest(ENDPOINTS.pricePolicy(item.templateId));
+      if (!modalBody.isConnected) return;
+
+      if (!res.ok || !res.data) {
+        policyBox.innerHTML = `<div class="text-warning">Không tải được biên độ giá (${escapeHtml(problemMessage(res))}). Tạm dùng giá mặc định 1.000 Gem.</div>`;
+        if (!priceInput.value) {
+          priceInput.value = "1000";
+          updateFeePreview();
+        }
+        return;
+      }
+
+      activePolicy = res.data;
+      const pct = (Number(activePolicy.bandBasisPoints || 0) / 100).toFixed(2);
+      const suggestedPrice = activePolicy.referencePrice ?? activePolicy.basePrice ?? 1000;
+
+      policyBox.innerHTML = `
+        <div class="fee-preview-row">
+          <span class="text-muted">Biên độ giá (v${escapeHtml(activePolicy.version)} • ±${escapeHtml(pct)}%):</span>
+          <span class="mono">
+            <strong class="text-warning">${formatGem(activePolicy.minUnitPrice)}</strong>
+            <span class="text-muted"> — </span>
+            <strong class="text-accent">${formatGem(activePolicy.basePrice)}</strong>
+            ${
+              activePolicy.referencePrice !== activePolicy.basePrice
+                ? ` <span class="text-muted">(Ref: ${formatGem(activePolicy.referencePrice)})</span>`
+                : ""
+            }
+            <span class="text-muted"> — </span>
+            <strong class="text-warning">${formatGem(activePolicy.maxUnitPrice)}</strong>
+            <span class="text-muted"> Gem</span>
+          </span>
+        </div>
+        <div class="fee-preview-row" style="margin-top:4px;gap:6px;justify-content:flex-end;">
+          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(activePolicy.minUnitPrice)}">Min (${formatGem(activePolicy.minUnitPrice)})</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(suggestedPrice)}">${activePolicy.referencePrice !== activePolicy.basePrice ? "Ref" : "Base"} (${formatGem(suggestedPrice)})</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(activePolicy.maxUnitPrice)}">Max (${formatGem(activePolicy.maxUnitPrice)})</button>
+        </div>
+      `;
+
+      policyBox.querySelectorAll("[data-fill-price]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          priceInput.value = btn.dataset.fillPrice;
+          updateFeePreview();
+        });
+      });
+
+      if (!priceInput.value) {
+        priceInput.value = String(suggestedPrice);
+      }
+      updateFeePreview();
+    };
+
+    loadPolicy();
 
     modalBody.querySelector("#btnNewListIdem")?.addEventListener("click", () => {
       currentKey = newUuid();
@@ -163,7 +242,6 @@ export function createInventoryModule(appCtx) {
       }
 
       submitBtn.disabled = true;
-      // MKT-01: CreateListingRequest = { itemId, quantity, unitPrice }
       const res = await apiRequest(ENDPOINTS.listings, {
         method: "POST",
         idempotencyKey: idemKey,

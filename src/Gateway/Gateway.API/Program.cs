@@ -215,6 +215,9 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
     });
 
+builder.Services.AddOptions<GoogleOptions>()
+    .Bind(builder.Configuration.GetSection(GoogleOptions.SectionName));
+
 var app = builder.Build();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
@@ -237,7 +240,13 @@ app.MapReverseProxy(proxyPipeline => {
     proxyPipeline.UseMiddleware<AccountStatusGuardMiddleware>();
 });
 
-app.Run();
+app.MapGet("/demo-config", (IOptions<GoogleOptions> googleOptions) =>
+    Results.Ok(new {
+        googleClientId = googleOptions.Value.ClientId ?? string.Empty
+    })
+)
+    .AllowAnonymous()
+    .RequireCors(GatewayPolicies.CorsPolicy);app.Run();
 
 static string GetClientIp(HttpContext context) {
     return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -245,12 +254,6 @@ static string GetClientIp(HttpContext context) {
 builder.Services.AddOptions<GoogleOptions>()
     .Bind(builder.Configuration.GetSection(GoogleOptions.SectionName));
 
-app.MapGet("/demo-config", (IOptions<GoogleOptions> googleOptions) =>
-    Results.Ok(new {
-        googleClientId = googleOptions.Value.ClientId ?? string.Empty
-    })
-)
-    .AllowAnonymous()
-    .RequireCors(GatewayPolicies.CorsPolicy);
+
 
 public partial class Program { }
