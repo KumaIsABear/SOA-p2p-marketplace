@@ -1,23 +1,14 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
-  inventory-seed:
-    image: alpine:3.21
-    restart: "no"
-    depends_on:
-      inventory-api:
-        condition: service_healthy
-    environment:
-      SERVICE_KEY_SEEDER: "${SERVICE_KEY_SEEDER:?SERVICE_KEY_SEEDER must be set in .env}"
-    volumes:
-      - ./infrastructure/inventory/seed-inventory.sh:/init/seed-inventory.sh:ro
-    entrypoint:
-      - /bin/sh
-      - -c
-      - 'apk add --no-cache curl >/dev/null && tr -d "\r" < /init/seed-inventory.sh > /tmp/seed-inventory.sh && sh /tmp/seed-inventory.sh'
-    networks:
-      - marketplace-network
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
     restart: unless-stopped
+    logging: *default-logging
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
@@ -38,6 +29,7 @@ services:
   sqlserver-init:
     image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
     restart: "no"
+    logging: *default-logging
     depends_on:
       sqlserver:
         condition: service_healthy
@@ -70,6 +62,7 @@ services:
   mongodb:
     image: mongo:8.0-noble
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MONGO_INITDB_ROOT_USERNAME: "root"
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}"
@@ -84,14 +77,15 @@ services:
       test:
         - CMD-SHELL
         - 'mongosh --quiet --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1'
-      interval: 15s
-      timeout: 15s
+      interval: 10s
+      timeout: 5s
       retries: 10
-      start_period: 20s
+      start_period: 15s
 
   redis:
     image: redis:7.4.12-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"
     command:
@@ -113,10 +107,10 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.0-management-alpine
-    hostname: rabbitmq
     restart: unless-stopped
+    logging: *default-logging
     ports:
-      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
     environment:
       RABBITMQ_DEFAULT_USER: "rabbitmq_admin"
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_BOOTSTRAP_PASSWORD:?RABBITMQ_BOOTSTRAP_PASSWORD must be set in .env}"
@@ -127,15 +121,16 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'rabbitmq-diagnostics -q check_port_connectivity'
+        - 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity'
       interval: 10s
-      timeout: 15s
+      timeout: 10s
       retries: 12
-      start_period: 30s
+      start_period: 20s
 
   rabbitmq-init:
     image: alpine:3.21
     restart: "no"
+    logging: *default-logging
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -159,6 +154,7 @@ services:
       context: .
       dockerfile: src/Services/Auth.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       sqlserver-init:
         condition: service_completed_successfully
@@ -194,6 +190,7 @@ services:
       context: .
       dockerfile: src/Services/Wallet.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       sqlserver-init:
         condition: service_completed_successfully
@@ -219,11 +216,9 @@ services:
       ZaloPay__Key1: "${ZALOPAY_KEY1:-}"
       ZaloPay__Key2: "${ZALOPAY_KEY2:-}"
       ZaloPay__CallbackUrl: "${ZALOPAY_CALLBACK_URL:-}"
-      ZaloPay__RedirectUrl: "${ZALOPAY_REDIRECT_URL:-}"
-      ZaloPay__BankCode: "${ZALOPAY_BANK_CODE:-}"
-      ZaloPay__ReconcileIntervalSeconds: "${ZALOPAY_RECONCILE_INTERVAL_SECONDS:-15}"
-      ZaloPay__OrderExpiryMinutes: "${ZALOPAY_ORDER_EXPIRY_MINUTES:-15}"
-      ZaloPay__ReconciliationEnabled: "${ZALOPAY_RECONCILIATION_ENABLED:-true}"
+      ZaloPay__ReconcileIntervalSeconds: "60"
+      ZaloPay__OrderExpiryMinutes: "15"
+      ZaloPay__ReconciliationEnabled: "true"
     networks:
       - marketplace-network
     healthcheck:
@@ -240,6 +235,7 @@ services:
       context: .
       dockerfile: src/Services/Inventory.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       sqlserver-init:
         condition: service_completed_successfully
@@ -279,6 +275,7 @@ services:
       context: .
       dockerfile: src/Services/Marketplace.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       sqlserver-init:
         condition: service_completed_successfully
@@ -329,6 +326,7 @@ services:
       context: .
       dockerfile: src/Services/Admin.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       sqlserver-init:
         condition: service_completed_successfully
@@ -377,6 +375,7 @@ services:
       context: .
       dockerfile: src/Gateway/Gateway.API/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
     depends_on:
@@ -396,7 +395,6 @@ services:
       Jwt__Issuer: "marketplace-auth"
       Jwt__Audience: "marketplace-api"
       Jwt__SigningKey: "${JWT_SIGNING_KEY:?JWT_SIGNING_KEY must be set in .env}"
-      Google__ClientId: "${GOOGLE_CLIENT_ID:-}"
       Services__Auth__BaseUrl: "http://auth-api:8080"
       Services__Wallet__BaseUrl: "http://wallet-api:8080"
       Services__Inventory__BaseUrl: "http://inventory-api:8080"
@@ -421,8 +419,9 @@ services:
   prometheus:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
+    logging: *default-logging
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     depends_on:
       gateway:
         condition: service_healthy
@@ -448,8 +447,9 @@ services:
   grafana:
     image: grafana/grafana:11.3.1
     restart: unless-stopped
+    logging: *default-logging
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       prometheus:
         condition: service_healthy
@@ -476,7 +476,7 @@ services:
 
 networks:
   marketplace-network:
-    name: marketplace-network
+    name: ${COMPOSE_NETWORK_NAME:-marketplace-network}
     driver: bridge
 
 volumes:
