@@ -20,7 +20,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -Q "SELECT 1" -b -o /dev/null'
+        - 'SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -o /dev/null -Q "SELECT 1 / CASE WHEN (SELECT COUNT(*) FROM sys.databases WHERE database_id <= 4 AND state = 0) = 4 THEN 1 ELSE 0 END"'
       interval: 10s
       timeout: 5s
       retries: 12
@@ -48,14 +48,22 @@ services:
       - pipefail
       - -c
       - |
-        SQLCMDPASSWORD="$$SQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd \
-          -S sqlserver,1433 -U sa -C -b \
-          -v AUTH_DB_PASSWORD="$$AUTH_DB_PASSWORD" \
-          -v WALLET_DB_PASSWORD="$$WALLET_DB_PASSWORD" \
-          -v INVENTORY_DB_PASSWORD="$$INVENTORY_DB_PASSWORD" \
-          -v MARKETPLACE_DB_PASSWORD="$$MARKETPLACE_DB_PASSWORD" \
-          -v ADMIN_DB_PASSWORD="$$ADMIN_DB_PASSWORD" \
-          -i /init/init-databases.sql
+        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          if SQLCMDPASSWORD="$$SQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd \
+            -S sqlserver,1433 -U sa -C -b \
+            -v AUTH_DB_PASSWORD="$$AUTH_DB_PASSWORD" \
+            -v WALLET_DB_PASSWORD="$$WALLET_DB_PASSWORD" \
+            -v INVENTORY_DB_PASSWORD="$$INVENTORY_DB_PASSWORD" \
+            -v MARKETPLACE_DB_PASSWORD="$$MARKETPLACE_DB_PASSWORD" \
+            -v ADMIN_DB_PASSWORD="$$ADMIN_DB_PASSWORD" \
+            -i /init/init-databases.sql; then
+            exit 0
+          fi
+          echo "sqlserver-init attempt $$attempt failed; retrying in 5s..." >&2
+          sleep 5
+        done
+        echo "sqlserver-init failed after 12 attempts." >&2
+        exit 1
     networks:
       - marketplace-network
 
@@ -77,10 +85,10 @@ services:
       test:
         - CMD-SHELL
         - 'mongosh --quiet --username "$$MONGO_INITDB_ROOT_USERNAME" --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1'
-      interval: 10s
-      timeout: 5s
+      interval: 15s
+      timeout: 15s
       retries: 10
-      start_period: 15s
+      start_period: 20s
 
   redis:
     image: redis:7.4.12-alpine
@@ -107,6 +115,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.0-management-alpine
+    hostname: rabbitmq
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -121,11 +130,11 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity'
+        - 'rabbitmq-diagnostics -q check_port_connectivity'
       interval: 10s
-      timeout: 10s
+      timeout: 15s
       retries: 12
-      start_period: 20s
+      start_period: 30s
 
   rabbitmq-init:
     image: alpine:3.21
@@ -216,9 +225,11 @@ services:
       ZaloPay__Key1: "${ZALOPAY_KEY1:-}"
       ZaloPay__Key2: "${ZALOPAY_KEY2:-}"
       ZaloPay__CallbackUrl: "${ZALOPAY_CALLBACK_URL:-}"
-      ZaloPay__ReconcileIntervalSeconds: "60"
-      ZaloPay__OrderExpiryMinutes: "15"
-      ZaloPay__ReconciliationEnabled: "true"
+      ZaloPay__RedirectUrl: "${ZALOPAY_REDIRECT_URL:-}"
+      ZaloPay__BankCode: "${ZALOPAY_BANK_CODE:-}"
+      ZaloPay__ReconcileIntervalSeconds: "${ZALOPAY_RECONCILE_INTERVAL_SECONDS:-15}"
+      ZaloPay__OrderExpiryMinutes: "${ZALOPAY_ORDER_EXPIRY_MINUTES:-15}"
+      ZaloPay__ReconciliationEnabled: "${ZALOPAY_RECONCILIATION_ENABLED:-true}"
     networks:
       - marketplace-network
     healthcheck:
@@ -269,6 +280,24 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  inventory-seed:
+    image: alpine:3.21
+    restart: "no"
+    logging: *default-logging
+    depends_on:
+      inventory-api:
+        condition: service_healthy
+    environment:
+      SERVICE_KEY_SEEDER: "${SERVICE_KEY_SEEDER:?SERVICE_KEY_SEEDER must be set in .env}"
+    volumes:
+      - ./infrastructure/inventory/seed-inventory.sh:/init/seed-inventory.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'apk add --no-cache curl >/dev/null && tr -d "\r" < /init/seed-inventory.sh > /tmp/seed-inventory.sh && sh /tmp/seed-inventory.sh'
+    networks:
+      - marketplace-network
 
   marketplace-api:
     build:
@@ -395,6 +424,7 @@ services:
       Jwt__Issuer: "marketplace-auth"
       Jwt__Audience: "marketplace-api"
       Jwt__SigningKey: "${JWT_SIGNING_KEY:?JWT_SIGNING_KEY must be set in .env}"
+      Google__ClientId: "${GOOGLE_CLIENT_ID:-}"
       Services__Auth__BaseUrl: "http://auth-api:8080"
       Services__Wallet__BaseUrl: "http://wallet-api:8080"
       Services__Inventory__BaseUrl: "http://inventory-api:8080"
