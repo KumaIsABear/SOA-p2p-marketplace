@@ -198,14 +198,16 @@ services:
       RabbitMq__Password: "${RABBITMQ_WALLET_PASSWORD:?RABBITMQ_WALLET_PASSWORD must be set in .env}"
       ServiceAuth__AllowedCallers__marketplace__Key: "${SERVICE_KEY_MARKETPLACE:?SERVICE_KEY_MARKETPLACE must be set in .env}"
       ServiceAuth__AllowedCallers__admin__Key: "${SERVICE_KEY_ADMIN:?SERVICE_KEY_ADMIN must be set in .env}"
-      ZaloPay__BaseUrl: "http://zalopay-mock:9999"
+      ZaloPay__BaseUrl: "${ZALOPAY_BASE_URL:-https://sb-openapi.zalopay.vn}"
       ZaloPay__AppId: "${ZALOPAY_APP_ID:-0}"
       ZaloPay__Key1: "${ZALOPAY_KEY1:-}"
       ZaloPay__Key2: "${ZALOPAY_KEY2:-}"
       ZaloPay__CallbackUrl: "${ZALOPAY_CALLBACK_URL:-}"
-      ZaloPay__ReconcileIntervalSeconds: "60"
-      ZaloPay__OrderExpiryMinutes: "15"
-      ZaloPay__ReconciliationEnabled: "true"
+      ZaloPay__RedirectUrl: "${ZALOPAY_REDIRECT_URL:-}"
+      ZaloPay__BankCode: "${ZALOPAY_BANK_CODE:-}"
+      ZaloPay__ReconcileIntervalSeconds: "${ZALOPAY_RECONCILE_INTERVAL_SECONDS:-15}"
+      ZaloPay__OrderExpiryMinutes: "${ZALOPAY_ORDER_EXPIRY_MINUTES:-15}"
+      ZaloPay__ReconciliationEnabled: "${ZALOPAY_RECONCILIATION_ENABLED:-true}"
     networks:
       - marketplace-network
     healthcheck:
