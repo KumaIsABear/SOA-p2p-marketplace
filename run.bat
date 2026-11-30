@@ -1,0 +1,98 @@
+@echo off
+setlocal EnableDelayedExpansion
+cd /d "%~dp0"
+
+if not exist ".env" (
+    echo [LOI] Khong tim thay file .env tai thu muc goc!
+    pause
+    exit /b 1
+)
+
+set "GATEWAY_PORT=8081"
+for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
+    if /i "%%A"=="GATEWAY_PORT" set "GATEWAY_PORT=%%B"
+)
+set "GATEWAY_PORT=%GATEWAY_PORT:"=%"
+set "GATEWAY_PORT=%GATEWAY_PORT: =%"
+
+docker info >nul 2>&1
+if errorlevel 1 (
+    echo [LOI] Docker Desktop chua duoc bat. Hay mo Docker Desktop roi chay lai!
+    pause
+    exit /b 1
+)
+
+:MENU
+cls
+echo ============================================================
+echo          SOA P2P MARKETPLACE - DEMO LAUNCHER
+echo ============================================================
+echo   [1] Chay chuong trinh (giu nguyen data hien tai)
+echo   [2] Reset toan bo data ^& chay sach de demo
+echo   [0] Thoat
+echo ============================================================
+set /p "CHOICE=Chon chuc nang (1 / 2 / 0): "
+
+if "%CHOICE%"=="1" goto START_NORMAL
+if "%CHOICE%"=="2" goto RESET_DEMO
+if "%CHOICE%"=="0" exit /b 0
+goto MENU
+
+:START_NORMAL
+echo.
+echo [*] Dang khoi dong he thong...
+docker compose up -d
+if errorlevel 1 goto FAIL
+goto WAIT_READY
+
+:RESET_DEMO
+echo.
+set /p "CONFIRM=Xac nhan xoa toan bo DB volume va seed lai tu dau? (Y/N): "
+if /i not "%CONFIRM%"=="Y" goto MENU
+echo.
+echo [*] Dang dung va xoa sach volume data cu...
+docker compose down -v --remove-orphans
+if errorlevel 1 goto FAIL
+echo.
+echo [*] Dang khoi dong lai he thong va tu dong seed data demo...
+docker compose up -d
+if errorlevel 1 goto FAIL
+goto WAIT_READY
+
+:WAIT_READY
+echo.
+echo [*] Dang cho Gateway san sang tai http://localhost:%GATEWAY_PORT%/health/ready ...
+set /a RETRY=0
+
+:POLL_LOOP
+set /a RETRY+=1
+set "HTTP_CODE=000"
+for /f %%S in ('curl.exe -s -o NUL -w "%%{http_code}" http://localhost:%GATEWAY_PORT%/health/ready 2^>nul') do set "HTTP_CODE=%%S"
+if "%HTTP_CODE%"=="200" goto READY
+if %RETRY% GEQ 60 (
+    echo.
+    echo [CANH BAO] Cho qua 2 phut nhung Gateway chua tra 200. Kiem tra lai bang "docker compose ps".
+    goto SHOW_INFO
+)
+timeout /t 2 /nobreak >nul
+goto POLL_LOOP
+
+:READY
+echo.
+echo [OK] He thong da san sang!
+
+:SHOW_INFO
+echo.
+echo ============================================================
+echo   Web Demo : http://localhost:%GATEWAY_PORT%
+echo ============================================================
+echo.
+start "" "http://localhost:%GATEWAY_PORT%"
+pause
+exit /b 0
+
+:FAIL
+echo.
+echo [LOI] Khoi dong that bai. Kiem tra log o tren hoac chay "docker compose logs".
+pause
+exit /b 1

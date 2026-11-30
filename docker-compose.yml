@@ -299,6 +299,36 @@ services:
     networks:
       - marketplace-network
 
+  wallet-seed:
+    image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    restart: "no"
+    logging: *default-logging
+    depends_on:
+      wallet-api:
+        condition: service_healthy
+    environment:
+      WALLET_DB_PASSWORD: "${WALLET_DB_PASSWORD:?WALLET_DB_PASSWORD must be set in .env}"
+    volumes:
+      - ./infrastructure/wallet/seed-wallet.sql:/init/seed-wallet.sql:ro
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+      - |
+        for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          if SQLCMDPASSWORD="$$WALLET_DB_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S sqlserver,1433 -U wallet_runtime -C -I -d WalletDb -i /init/seed-wallet.sql; then
+            echo "wallet-seed completed."
+            exit 0
+          fi
+          echo "wallet-seed attempt $$attempt failed; retrying in 5s..." >&2
+          sleep 5
+        done
+        echo "wallet-seed failed after 12 attempts." >&2
+        exit 1
+    networks:
+      - marketplace-network
+
   marketplace-api:
     build:
       context: .
