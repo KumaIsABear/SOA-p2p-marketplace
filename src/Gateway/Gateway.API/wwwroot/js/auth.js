@@ -62,7 +62,7 @@ export function createAuthModule(appCtx) {
 
     container.innerHTML = "";
     window.google.accounts.id.renderButton(container, {
-      theme: "filled_black",
+      theme: "outline",
       size: "medium",
       shape: "rectangular",
       text: "signin_with",
