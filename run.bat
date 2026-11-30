@@ -9,11 +9,20 @@ if not exist ".env" (
 )
 
 set "GATEWAY_PORT=8081"
+set "ZALOPAY_CALLBACK_URL="
 for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
     if /i "%%A"=="GATEWAY_PORT" set "GATEWAY_PORT=%%B"
+    if /i "%%A"=="ZALOPAY_CALLBACK_URL" set "ZALOPAY_CALLBACK_URL=%%B"
 )
 set "GATEWAY_PORT=%GATEWAY_PORT:"=%"
 set "GATEWAY_PORT=%GATEWAY_PORT: =%"
+set "ZALOPAY_CALLBACK_URL=%ZALOPAY_CALLBACK_URL:"=%"
+set "ZALOPAY_CALLBACK_URL=%ZALOPAY_CALLBACK_URL: =%"
+
+set "NGROK_DOMAIN="
+if not "%ZALOPAY_CALLBACK_URL%"=="" (
+    for /f "tokens=2 delims=/" %%D in ("%ZALOPAY_CALLBACK_URL%") do set "NGROK_DOMAIN=%%D"
+)
 
 docker info >nul 2>&1
 if errorlevel 1 (
@@ -27,8 +36,8 @@ cls
 echo ============================================================
 echo          SOA P2P MARKETPLACE - DEMO LAUNCHER
 echo ============================================================
-echo   [1] Chay chuong trinh (giu nguyen data hien tai)
-echo   [2] Reset toan bo data ^& chay sach de demo
+echo   [1] Chay chuong trinh + Ngrok (giu nguyen data hien tai)
+echo   [2] Reset toan bo data ^& chay sach de demo + Ngrok
 echo   [0] Thoat
 echo ============================================================
 set /p "CHOICE=Chon chuc nang (1 / 2 / 0): "
@@ -72,7 +81,7 @@ if "%HTTP_CODE%"=="200" goto READY
 if %RETRY% GEQ 60 (
     echo.
     echo [CANH BAO] Cho qua 2 phut nhung Gateway chua tra 200. Kiem tra lai bang "docker compose ps".
-    goto SHOW_INFO
+    goto START_NGROK
 )
 timeout /t 2 /nobreak >nul
 goto POLL_LOOP
@@ -81,10 +90,35 @@ goto POLL_LOOP
 echo.
 echo [OK] He thong da san sang!
 
+:START_NGROK
+where ngrok >nul 2>&1
+if errorlevel 1 (
+    echo [CANH BAO] Khong tim thay "ngrok" trong PATH. Hay bat ngrok thu cong: ngrok http %GATEWAY_PORT%
+    goto SHOW_INFO
+)
+
+tasklist /FI "IMAGENAME eq ngrok.exe" 2>nul | find /I "ngrok.exe" >nul
+if not errorlevel 1 (
+    echo [OK] Ngrok dang chay san, khong mo them cua so moi.
+    goto SHOW_INFO
+)
+
+echo [*] Dang mo Ngrok trong cua so rieng cho cong %GATEWAY_PORT%...
+if not "%NGROK_DOMAIN%"=="" (
+    echo %NGROK_DOMAIN% | findstr /i "ngrok" >nul
+    if not errorlevel 1 (
+        start "Ngrok Tunnel" cmd /k ngrok http --domain=%NGROK_DOMAIN% %GATEWAY_PORT%
+        goto SHOW_INFO
+    )
+)
+start "Ngrok Tunnel" cmd /k ngrok http %GATEWAY_PORT%
+
 :SHOW_INFO
 echo.
 echo ============================================================
-echo   Web Demo : http://localhost:%GATEWAY_PORT%
+echo   Web Demo      : http://localhost:%GATEWAY_PORT%
+if not "%NGROK_DOMAIN%"=="" echo   Ngrok Domain  : https://%NGROK_DOMAIN%
+echo   Ngrok Inspect : http://127.0.0.1:4040
 echo ============================================================
 echo.
 start "" "http://localhost:%GATEWAY_PORT%"
