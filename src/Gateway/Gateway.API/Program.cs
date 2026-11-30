@@ -246,14 +246,12 @@ app.MapGet("/demo-config", (IOptions<GoogleOptions> googleOptions) =>
     })
 )
     .AllowAnonymous()
-    .RequireCors(GatewayPolicies.CorsPolicy);app.Run();
+    .RequireCors(GatewayPolicies.CorsPolicy);
+
+app.Run();
 
 static string GetClientIp(HttpContext context) {
     return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 }
-builder.Services.AddOptions<GoogleOptions>()
-    .Bind(builder.Configuration.GetSection(GoogleOptions.SectionName));
-
-
 
 public partial class Program { }
