@@ -8,7 +8,7 @@ namespace Admin.API.Controllers;
 
 [ApiController]
 [Route("api/v1/admin/analytics")]
-[Authorize(Roles = "GM")]
+[Authorize(Roles = "PlatformAdmin")]
 public sealed class AdminAnalyticsController : ControllerBase {
     private readonly IMarketAnalyticsService _analyticsService;
 

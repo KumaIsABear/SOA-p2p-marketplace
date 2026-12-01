@@ -10,5 +10,6 @@ public enum ListingStatus
     Processing,
     Sold,
     Cancelled,
+    Expired,
     CreateFailed
 }

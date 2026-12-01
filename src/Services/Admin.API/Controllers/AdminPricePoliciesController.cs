@@ -9,7 +9,7 @@ namespace Admin.API.Controllers;
 
 [ApiController]
 [Route("api/v1/admin/price-policies")]
-[Authorize(Roles = "GM")]
+[Authorize(Roles = "PlatformAdmin")]
 public sealed class AdminPricePoliciesController : ControllerBase {
     private readonly IPricePolicyService _pricePolicyService;
 

@@ -8,10 +8,20 @@ public sealed record HoldBuyerFundsCommand(
     long Amount
 );
 
+public sealed record ReleaseBidHoldCommand(
+    Guid CorrelationId,
+    Guid OperationId,
+    Guid ListingId,
+    Guid BidId,
+    Guid BidderId,
+    long Amount
+);
+
 public sealed record TransferItemCommand(
     Guid CorrelationId,
     Guid OperationId,
     Guid TradeId,
+    Guid GameId,
     Guid ListingId,
     Guid ItemId,
     Guid TemplateId,
@@ -28,7 +38,8 @@ public sealed record SettleTradeCommand(
     Guid SellerId,
     long GrossGem,
     long FeeGem,
-    long SellerNetGem
+    long SellerNetGem,
+    Guid? WinningBidId = null
 );
 
 public sealed record RefundBuyerFundsCommand(
@@ -36,13 +47,15 @@ public sealed record RefundBuyerFundsCommand(
     Guid OperationId,
     Guid TradeId,
     Guid BuyerId,
-    long Amount
+    long Amount,
+    Guid? WinningBidId = null
 );
 
 public sealed record ReverseItemTransferCommand(
     Guid CorrelationId,
     Guid OperationId,
     Guid TradeId,
+    Guid GameId,
     Guid ListingId,
     Guid ItemId,
     Guid SellerId,
@@ -53,6 +66,7 @@ public sealed record FinalizeItemTransferCommand(
     Guid CorrelationId,
     Guid OperationId,
     Guid TradeId,
+    Guid GameId,
     Guid ListingId,
     Guid ItemId,
     Guid BuyerId

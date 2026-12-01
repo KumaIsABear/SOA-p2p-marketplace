@@ -9,7 +9,7 @@ namespace Auth.API.Infrastructure.Persistence;
 
 public sealed class AuthDbSeeder {
     private static readonly (Guid UserId, string Email, string DisplayName, UserRole Role)[] SeedAccounts = [
-        (Guid.Parse("10000000-0000-4000-8000-000000000001"), "gm@marketplace.local", "Game Master", UserRole.GM),
+        (Guid.Parse("10000000-0000-4000-8000-000000000001"), "admin@marketplace.local", "Platform Admin", UserRole.PlatformAdmin),
         (Guid.Parse("10000000-0000-4000-8000-000000000002"), "cs@marketplace.local", "Customer Support", UserRole.CS),
         (Guid.Parse("10000000-0000-4000-8000-000000000003"), "seller@marketplace.local", "Demo Seller", UserRole.Player),
         (Guid.Parse("10000000-0000-4000-8000-000000000004"), "buyer@marketplace.local", "Demo Buyer", UserRole.Player),

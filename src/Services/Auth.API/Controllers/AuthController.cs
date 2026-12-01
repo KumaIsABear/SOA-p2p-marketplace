@@ -41,7 +41,7 @@ public sealed class AuthController : ControllerBase {
     }
 
     [HttpGet("me")]
-    [Authorize(Roles = "Player,GM,CS")]
+    [Authorize(Roles = "Player,PlatformAdmin,CS")]
     public async Task<IActionResult> Me(CancellationToken cancellationToken) {
         var sub = User.FindFirstValue("sub");
         if (!Guid.TryParse(sub, out var userId) || userId == Guid.Empty) {

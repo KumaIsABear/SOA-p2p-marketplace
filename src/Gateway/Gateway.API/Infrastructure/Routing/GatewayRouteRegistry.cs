@@ -34,7 +34,7 @@ public static class GatewayRouteRegistry {
             CreateAnonymousRoute("auth-02-google", AuthCluster, "POST", "/api/v1/auth/google", GatewayPolicies.AuthRateLimit),
             CreateAnonymousRoute("auth-03-refresh", AuthCluster, "POST", "/api/v1/auth/refresh", GatewayPolicies.AuthRateLimit),
             CreateAnonymousRoute("auth-04-logout", AuthCluster, "POST", "/api/v1/auth/logout"),
-            CreateProtectedRoute("auth-05-me", AuthCluster, "GET", "/api/v1/auth/me", GatewayPolicies.AnyAuthenticated, "Player,GM,CS"),
+            CreateProtectedRoute("auth-05-me", AuthCluster, "GET", "/api/v1/auth/me", GatewayPolicies.AnyAuthenticated, "Player,PlatformAdmin,CS"),
 
             CreateProtectedRoute("wal-01-balance", WalletCluster, "GET", "/api/v1/wallet/balance", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("wal-02-transactions", WalletCluster, "GET", "/api/v1/wallet/transactions", GatewayPolicies.PlayerOnly, "Player"),
@@ -55,10 +55,10 @@ public static class GatewayRouteRegistry {
             CreateProtectedRoute("mkt-08-get-trade", MarketplaceCluster, "GET", "/api/v1/marketplace/trades/{tradeId}", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("mkt-09-price-policy", MarketplaceCluster, "GET", "/api/v1/marketplace/price-policies/{templateId}", GatewayPolicies.PlayerOnly, "Player"),
 
-            CreateProtectedRoute("adm-01-analytics", AdminCluster, "GET", "/api/v1/admin/analytics", GatewayPolicies.GmOnly, "GM"),
-            CreateProtectedRoute("adm-02-analytics-history", AdminCluster, "GET", "/api/v1/admin/analytics/history", GatewayPolicies.GmOnly, "GM"),
-            CreateProtectedRoute("adm-03-price-policies-list", AdminCluster, "GET", "/api/v1/admin/price-policies", GatewayPolicies.GmOnly, "GM"),
-            CreateProtectedRoute("adm-04-price-policies-upsert", AdminCluster, "PUT", "/api/v1/admin/price-policies/{templateId}", GatewayPolicies.GmOnly, "GM"),
+            CreateProtectedRoute("adm-01-analytics", AdminCluster, "GET", "/api/v1/admin/analytics", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-02-analytics-history", AdminCluster, "GET", "/api/v1/admin/analytics/history", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-03-price-policies-list", AdminCluster, "GET", "/api/v1/admin/price-policies", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-04-price-policies-upsert", AdminCluster, "PUT", "/api/v1/admin/price-policies/{templateId}", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
             CreateProtectedRoute("adm-05-trade-trace", AdminCluster, "GET", "/api/v1/admin/trades/{tradeId}/trace", GatewayPolicies.CsOnly, "CS"),
             CreateProtectedRoute("adm-06-trades-search", AdminCluster, "GET", "/api/v1/admin/trades", GatewayPolicies.CsOnly, "CS"),
             CreateProtectedRoute("adm-07-moderate-user", AdminCluster, "PATCH", "/api/v1/admin/users/{userId}/status", GatewayPolicies.CsOnly, "CS")

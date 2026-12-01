@@ -2,6 +2,6 @@ namespace Auth.API.Domain.Enums;
 
 public enum UserRole {
     Player,
-    GM,
+    PlatformAdmin,
     CS
 }

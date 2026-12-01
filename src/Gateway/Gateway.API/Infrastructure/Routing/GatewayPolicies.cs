@@ -3,7 +3,7 @@ namespace Gateway.API.Infrastructure.Routing;
 public static class GatewayPolicies {
     public const string AnyAuthenticated = "AnyAuthenticated";
     public const string PlayerOnly = "PlayerOnly";
-    public const string GmOnly = "GmOnly";
+    public const string PlatformAdminOnly = "PlatformAdminOnly";
     public const string CsOnly = "CsOnly";
 
     public const string AuthRateLimit = "auth-rate";

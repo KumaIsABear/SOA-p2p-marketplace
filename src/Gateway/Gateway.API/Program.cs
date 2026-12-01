@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -120,9 +120,9 @@ builder.Services
     });
 
 builder.Services.AddAuthorization(options => {
-    options.AddPolicy(GatewayPolicies.AnyAuthenticated, policy => policy.RequireRole("Player", "GM", "CS"));
+    options.AddPolicy(GatewayPolicies.AnyAuthenticated, policy => policy.RequireRole("Player", "PlatformAdmin", "CS"));
     options.AddPolicy(GatewayPolicies.PlayerOnly, policy => policy.RequireRole("Player"));
-    options.AddPolicy(GatewayPolicies.GmOnly, policy => policy.RequireRole("GM"));
+    options.AddPolicy(GatewayPolicies.PlatformAdminOnly, policy => policy.RequireRole("PlatformAdmin"));
     options.AddPolicy(GatewayPolicies.CsOnly, policy => policy.RequireRole("CS"));
 });
 

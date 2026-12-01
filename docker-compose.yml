@@ -220,6 +220,7 @@ services:
       RabbitMq__Password: "${RABBITMQ_WALLET_PASSWORD:?RABBITMQ_WALLET_PASSWORD must be set in .env}"
       ServiceAuth__AllowedCallers__marketplace__Key: "${SERVICE_KEY_MARKETPLACE:?SERVICE_KEY_MARKETPLACE must be set in .env}"
       ServiceAuth__AllowedCallers__admin__Key: "${SERVICE_KEY_ADMIN:?SERVICE_KEY_ADMIN must be set in .env}"
+      ReceiptSigning__Secret: "${WALLET_RECEIPT_SECRET:?WALLET_RECEIPT_SECRET must be set in .env}"
       ZaloPay__BaseUrl: "${ZALOPAY_BASE_URL:-https://sb-openapi.zalopay.vn}"
       ZaloPay__AppId: "${ZALOPAY_APP_ID:-0}"
       ZaloPay__Key1: "${ZALOPAY_KEY1:-}"
@@ -270,6 +271,7 @@ services:
       ServiceAuth__AllowedCallers__seeder__Key: "${SERVICE_KEY_SEEDER:?SERVICE_KEY_SEEDER must be set in .env}"
       ServiceAuth__AllowedCallers__marketplace__Key: "${SERVICE_KEY_MARKETPLACE:?SERVICE_KEY_MARKETPLACE must be set in .env}"
       ServiceAuth__AllowedCallers__admin__Key: "${SERVICE_KEY_ADMIN:?SERVICE_KEY_ADMIN must be set in .env}"
+      ReceiptSigning__Secret: "${INVENTORY_RECEIPT_SECRET:?INVENTORY_RECEIPT_SECRET must be set in .env}"
     networks:
       - marketplace-network
     healthcheck:
@@ -355,6 +357,8 @@ services:
       Jwt__SigningKey: "${JWT_SIGNING_KEY:?JWT_SIGNING_KEY must be set in .env}"
       Economy__FeeBasisPoints: "500"
       Economy__ListingLockTtlSeconds: "20"
+      Economy__ConfirmWindowSeconds: "${CONFIRM_WINDOW_SECONDS:-60}"
+      Economy__AuctionPollIntervalSeconds: "5"
       InternalServices__ServiceKey: "${SERVICE_KEY_MARKETPLACE:?SERVICE_KEY_MARKETPLACE must be set in .env}"
       InternalServices__AuthBaseUrl: "http://auth-api:8080"
       InternalServices__InventoryBaseUrl: "http://inventory-api:8080"
@@ -406,7 +410,7 @@ services:
       RabbitMq__VirtualHost: "marketplace"
       RabbitMq__Username: "admin_service"
       RabbitMq__Password: "${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD must be set in .env}"
-      Economy__DefaultBandBps: "2000"
+      Economy__DefaultFeeBasisPoints: "500"
       Analytics__TimeZoneId: "Asia/Ho_Chi_Minh"
       Analytics__DailySummaryTime: "00:00"
       Services__Auth__BaseUrl: "http://auth-api:8080"
