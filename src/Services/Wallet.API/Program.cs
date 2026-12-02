@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -15,6 +15,7 @@ using Wallet.API.Infrastructure.Metrics;
 using Wallet.API.Infrastructure.Options;
 using Wallet.API.Infrastructure.Payments;
 using Wallet.API.Infrastructure.Persistence;
+using Wallet.API.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,6 +25,7 @@ builder.Services.Configure<ServiceAuthOptions>(builder.Configuration.GetSection(
 builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection(RabbitMqOptions.SectionName));
 builder.Services.Configure<TopUpPackagesOptions>(builder.Configuration.GetSection(TopUpPackagesOptions.SectionName));
 builder.Services.Configure<ZaloPayOptions>(builder.Configuration.GetSection(ZaloPayOptions.SectionName));
+builder.Services.Configure<ReceiptSigningOptions>(builder.Configuration.GetSection(ReceiptSigningOptions.SectionName));
 
 var topUpPackagesOptions = builder.Configuration
     .GetSection(TopUpPackagesOptions.SectionName)
@@ -93,6 +95,7 @@ builder.Services.AddAuthorization(options =>
 });
 
 builder.Services.AddSingleton<IWalletMetrics, WalletMetrics>();
+builder.Services.AddSingleton<ISettlementReceiptSigner, SettlementReceiptSigner>();
 builder.Services.AddHttpClient<IZaloPayClient, ZaloPayClient>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);

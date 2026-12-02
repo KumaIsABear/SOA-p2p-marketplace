@@ -1,4 +1,5 @@
-﻿using Wallet.API.Application.DTOs;
+using Marketplace.Contracts.V1;
+using Wallet.API.Application.DTOs;
 
 namespace Wallet.API.Application.Services;
 
@@ -9,4 +10,5 @@ public interface IWalletQueryService
     TopUpPackagesResponse GetTopUpPackages();
     Task<WalletTradeTraceResponse> GetTradeTraceAsync(Guid tradeId, CancellationToken cancellationToken);
     Task<WalletSupplyResponse> GetSupplyAsync(CancellationToken cancellationToken);
+    Task<SettlementReceiptVerificationResponse> VerifySettlementReceiptAsync(SettlementReceipt receipt, CancellationToken cancellationToken);
 }

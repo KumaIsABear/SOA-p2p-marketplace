@@ -194,11 +194,14 @@ namespace Wallet.API.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Wallet.API.Domain.Entities.FundHold", b =>
                 {
-                    b.Property<Guid>("TradeId")
+                    b.Property<Guid>("HoldId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<long>("Amount")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid?>("BidId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("BuyerId")
                         .HasColumnType("uniqueidentifier");
@@ -206,22 +209,50 @@ namespace Wallet.API.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid?>("ListingId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
+                    b.Property<Guid?>("TradeId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
-                    b.HasKey("TradeId");
+                    b.HasKey("HoldId");
+
+                    b.HasIndex("BidId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_FundHolds_BidId")
+                        .HasFilter("[BidId] IS NOT NULL");
 
                     b.HasIndex("BuyerId")
                         .HasDatabaseName("IX_FundHolds_BuyerId");
 
+                    b.HasIndex("ListingId")
+                        .HasDatabaseName("IX_FundHolds_ListingId");
+
+                    b.HasIndex("TradeId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_FundHolds_TradeId")
+                        .HasFilter("[TradeId] IS NOT NULL");
+
                     b.ToTable("FundHolds", null, t =>
                         {
                             t.HasCheckConstraint("CK_FundHolds_Amount_Positive", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_FundHolds_Purpose_Valid", "[Purpose] IN ('DirectTrade', 'AuctionBid')");
+
+                            t.HasCheckConstraint("CK_FundHolds_Reference_Valid", "([Purpose] = 'DirectTrade' AND [TradeId] IS NOT NULL) OR ([Purpose] = 'AuctionBid' AND [BidId] IS NOT NULL AND [ListingId] IS NOT NULL)");
 
                             t.HasCheckConstraint("CK_FundHolds_Status_Valid", "[Status] IN ('Held', 'Settled', 'Released')");
                         });
@@ -281,6 +312,51 @@ namespace Wallet.API.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_HttpIdempotencyRecords_ScopeKey");
 
                     b.ToTable("HttpIdempotencyRecords", (string)null);
+                });
+
+            modelBuilder.Entity("Wallet.API.Domain.Entities.SettlementReceiptRecord", b =>
+                {
+                    b.Property<Guid>("TradeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("BuyerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("FeeGem")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("GrossGem")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("LedgerEntryIdsJson")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<Guid>("SellerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("SellerNetGem")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("SettledAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.HasKey("TradeId");
+
+                    b.ToTable("SettlementReceipts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SettlementReceipts_FeeGem_NonNegative", "[FeeGem] >= 0");
+
+                            t.HasCheckConstraint("CK_SettlementReceipts_GrossGem_Positive", "[GrossGem] > 0");
+
+                            t.HasCheckConstraint("CK_SettlementReceipts_SellerNetGem_NonNegative", "[SellerNetGem] >= 0");
+                        });
                 });
 
             modelBuilder.Entity("Wallet.API.Domain.Entities.TopUpOrder", b =>
@@ -429,6 +505,9 @@ namespace Wallet.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("EntryId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("BidId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -461,6 +540,9 @@ namespace Wallet.API.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("EntryId");
+
+                    b.HasIndex("BidId")
+                        .HasDatabaseName("IX_WalletTransactions_BidId");
 
                     b.HasIndex("OperationKey")
                         .IsUnique()

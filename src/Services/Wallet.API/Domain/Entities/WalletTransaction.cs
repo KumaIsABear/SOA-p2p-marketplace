@@ -1,4 +1,4 @@
-﻿using Wallet.API.Domain.Enums;
+using Wallet.API.Domain.Enums;
 
 namespace Wallet.API.Domain.Entities;
 
@@ -8,6 +8,7 @@ public sealed class WalletTransaction
     public Guid UserId { get; set; }
     public string OperationKey { get; set; } = string.Empty;
     public Guid? TradeId { get; set; }
+    public Guid? BidId { get; set; }
     public Guid? TopUpId { get; set; }
     public long TotalDelta { get; set; }
     public long HoldDelta { get; set; }

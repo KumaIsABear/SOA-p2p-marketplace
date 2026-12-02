@@ -1,4 +1,4 @@
-﻿using Marketplace.Contracts.V1;
+using Marketplace.Contracts.V1;
 using MassTransit;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +53,7 @@ public static class MassTransitExtensions
             x.AddConsumer<HoldBuyerFundsConsumer>();
             x.AddConsumer<SettleTradeConsumer>();
             x.AddConsumer<RefundBuyerFundsConsumer>();
+            x.AddConsumer<ReleaseBidHoldConsumer>();
 
             x.AddEntityFrameworkOutbox<WalletDbContext>(o =>
             {
@@ -107,6 +108,7 @@ public static class MassTransitExtensions
                     e.ConfigureConsumer<HoldBuyerFundsConsumer>(context);
                     e.ConfigureConsumer<SettleTradeConsumer>(context);
                     e.ConfigureConsumer<RefundBuyerFundsConsumer>(context);
+                    e.ConfigureConsumer<ReleaseBidHoldConsumer>(context);
                 });
             });
         });

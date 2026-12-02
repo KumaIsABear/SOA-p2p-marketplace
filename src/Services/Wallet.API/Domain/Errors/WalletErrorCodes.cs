@@ -1,4 +1,4 @@
-﻿namespace Wallet.API.Domain.Errors;
+namespace Wallet.API.Domain.Errors;
 
 public static class WalletErrorCodes
 {
@@ -20,4 +20,6 @@ public static class WalletErrorCodes
     public const string HoldMismatch = "HOLD_MISMATCH";
     public const string HoldAlreadyReleased = "HOLD_ALREADY_RELEASED";
     public const string HoldInvalidStatus = "HOLD_INVALID_STATUS";
+    public const string ReceiptNotFound = "RECEIPT_NOT_FOUND";
+    public const string InvalidReceipt = "INVALID_RECEIPT";
 }

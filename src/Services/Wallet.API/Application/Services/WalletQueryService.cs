@@ -1,4 +1,6 @@
-﻿using Microsoft.Data.SqlClient;
+using System.Text.Json;
+using Marketplace.Contracts.V1;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Wallet.API.Application.DTOs;
@@ -8,6 +10,7 @@ using Wallet.API.Domain.Enums;
 using Wallet.API.Domain.Errors;
 using Wallet.API.Infrastructure.Options;
 using Wallet.API.Infrastructure.Persistence;
+using Wallet.API.Infrastructure.Security;
 
 namespace Wallet.API.Application.Services;
 
@@ -18,13 +21,16 @@ public sealed class WalletQueryService : IWalletQueryService
 
     private readonly WalletDbContext _dbContext;
     private readonly TopUpPackagesOptions _topUpPackagesOptions;
+    private readonly ISettlementReceiptSigner _receiptSigner;
 
     public WalletQueryService(
         WalletDbContext dbContext,
-        IOptions<TopUpPackagesOptions> topUpPackagesOptions)
+        IOptions<TopUpPackagesOptions> topUpPackagesOptions,
+        ISettlementReceiptSigner receiptSigner)
     {
         _dbContext = dbContext;
         _topUpPackagesOptions = topUpPackagesOptions.Value;
+        _receiptSigner = receiptSigner;
     }
 
     public async Task<BalanceResponse> GetOrCreateBalanceAsync(Guid userId, CancellationToken cancellationToken)
@@ -179,9 +185,14 @@ public sealed class WalletQueryService : IWalletQueryService
             .AsNoTracking()
             .FirstOrDefaultAsync(h => h.TradeId == tradeId, cancellationToken);
 
-        var entries = await _dbContext.WalletTransactions
-            .AsNoTracking()
-            .Where(t => t.TradeId == tradeId)
+        var linkedBidId = holdEntity?.BidId;
+
+        var entriesQuery = _dbContext.WalletTransactions.AsNoTracking();
+        entriesQuery = linkedBidId.HasValue
+            ? entriesQuery.Where(t => t.TradeId == tradeId || t.BidId == linkedBidId.Value)
+            : entriesQuery.Where(t => t.TradeId == tradeId);
+
+        var entries = await entriesQuery
             .OrderBy(t => t.CreatedAt)
             .ThenBy(t => t.EntryId)
             .Select(t => new WalletTransactionDto(
@@ -199,18 +210,29 @@ public sealed class WalletQueryService : IWalletQueryService
         var holdDto = holdEntity is null
             ? null
             : new FundHoldDto(
+                holdEntity.HoldId,
                 holdEntity.TradeId,
+                holdEntity.ListingId,
+                holdEntity.BidId,
+                holdEntity.Purpose,
                 holdEntity.BuyerId,
                 holdEntity.Amount,
                 holdEntity.Status,
                 holdEntity.UpdatedAt.ToUniversalTime());
 
+        var receiptRecord = await _dbContext.SettlementReceipts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.TradeId == tradeId, cancellationToken);
+
+        var settlementReceipt = receiptRecord is null ? null : MapToSettlementReceipt(receiptRecord);
+
         var isSettled = holdEntity?.Status == FundHoldStatus.Settled
+            || receiptRecord is not null
             || entries.Any(e => e.Type is WalletTransactionType.SettlementDebit or WalletTransactionType.SettlementCredit);
 
         var settlementStatus = isSettled ? SettlementStatus.Settled : SettlementStatus.NotSettled;
 
-        return new WalletTradeTraceResponse(tradeId, holdDto, settlementStatus, entries);
+        return new WalletTradeTraceResponse(tradeId, holdDto, settlementStatus, settlementReceipt, entries);
     }
 
     public async Task<WalletSupplyResponse> GetSupplyAsync(CancellationToken cancellationToken)
@@ -226,6 +248,95 @@ public sealed class WalletQueryService : IWalletQueryService
         var availableGem = checked(totalGem - heldGem);
 
         return new WalletSupplyResponse(totalGem, heldGem, availableGem, DateTimeOffset.UtcNow);
+    }
+
+    public async Task<SettlementReceiptVerificationResponse> VerifySettlementReceiptAsync(
+        SettlementReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        if (receipt.TradeId == Guid.Empty
+            || receipt.BuyerId == Guid.Empty
+            || receipt.SellerId == Guid.Empty
+            || receipt.GrossGem <= 0
+            || receipt.FeeGem < 0
+            || receipt.SellerNetGem < 0
+            || receipt.LedgerEntryIds is null
+            || receipt.LedgerEntryIds.Count == 0
+            || string.IsNullOrWhiteSpace(receipt.Signature))
+        {
+            return new SettlementReceiptVerificationResponse(
+                false,
+                WalletErrorCodes.InvalidReceipt,
+                receipt.TradeId,
+                null);
+        }
+
+        if (!_receiptSigner.VerifySignature(receipt))
+        {
+            return new SettlementReceiptVerificationResponse(
+                false,
+                "SIGNATURE_MISMATCH",
+                receipt.TradeId,
+                null);
+        }
+
+        var persisted = await _dbContext.SettlementReceipts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.TradeId == receipt.TradeId, cancellationToken);
+
+        if (persisted is null)
+        {
+            return new SettlementReceiptVerificationResponse(
+                false,
+                WalletErrorCodes.ReceiptNotFound,
+                receipt.TradeId,
+                SettlementStatus.NotSettled);
+        }
+
+        var persistedIds = DeserializeLedgerEntryIds(persisted.LedgerEntryIdsJson);
+
+        var matchesPersisted = persisted.BuyerId == receipt.BuyerId
+            && persisted.SellerId == receipt.SellerId
+            && persisted.GrossGem == receipt.GrossGem
+            && persisted.FeeGem == receipt.FeeGem
+            && persisted.SellerNetGem == receipt.SellerNetGem
+            && persistedIds.SequenceEqual(receipt.LedgerEntryIds)
+            && persisted.SettledAt.ToUniversalTime().ToUnixTimeMilliseconds() == receipt.SettledAt.ToUniversalTime().ToUnixTimeMilliseconds()
+            && string.Equals(persisted.Signature, receipt.Signature.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        if (!matchesPersisted)
+        {
+            return new SettlementReceiptVerificationResponse(
+                false,
+                "PAYLOAD_MISMATCH",
+                receipt.TradeId,
+                SettlementStatus.Settled);
+        }
+
+        return new SettlementReceiptVerificationResponse(
+            true,
+            null,
+            receipt.TradeId,
+            SettlementStatus.Settled);
+    }
+
+    private static SettlementReceipt MapToSettlementReceipt(SettlementReceiptRecord record)
+    {
+        return new SettlementReceipt(
+            record.TradeId,
+            record.BuyerId,
+            record.SellerId,
+            record.GrossGem,
+            record.FeeGem,
+            record.SellerNetGem,
+            DeserializeLedgerEntryIds(record.LedgerEntryIdsJson),
+            record.SettledAt.ToUniversalTime(),
+            record.Signature);
+    }
+
+    private static IReadOnlyList<Guid> DeserializeLedgerEntryIds(string json)
+    {
+        return JsonSerializer.Deserialize<Guid[]>(json) ?? [];
     }
 
     private static BalanceResponse ToBalanceResponse(Domain.Entities.Wallet wallet)

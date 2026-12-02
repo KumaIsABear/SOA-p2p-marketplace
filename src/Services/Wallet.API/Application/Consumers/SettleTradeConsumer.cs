@@ -1,4 +1,4 @@
-﻿using Marketplace.Contracts.V1;
+using Marketplace.Contracts.V1;
 using MassTransit;
 using Wallet.API.Application.Services;
 
@@ -28,7 +28,8 @@ public sealed class SettleTradeConsumer : IConsumer<SettleTradeCommand>
                     result.TradeId,
                     result.GrossGem,
                     result.FeeGem,
-                    result.SellerNetGem),
+                    result.SellerNetGem,
+                    result.Receipt),
                 sendContext => sendContext.CorrelationId = message.CorrelationId,
                 context.CancellationToken);
 

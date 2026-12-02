@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Wallet.API.Domain.Entities;
 
@@ -28,6 +28,7 @@ public sealed class WalletTransactionConfiguration : IEntityTypeConfiguration<Wa
             .IsRequired();
 
         builder.Property(t => t.TradeId);
+        builder.Property(t => t.BidId);
         builder.Property(t => t.TopUpId);
         builder.Property(t => t.TotalDelta).IsRequired();
         builder.Property(t => t.HoldDelta).IsRequired();
@@ -60,6 +61,9 @@ public sealed class WalletTransactionConfiguration : IEntityTypeConfiguration<Wa
 
         builder.HasIndex(t => t.TradeId)
             .HasDatabaseName("IX_WalletTransactions_TradeId");
+
+        builder.HasIndex(t => t.BidId)
+            .HasDatabaseName("IX_WalletTransactions_BidId");
 
         builder.HasIndex(t => t.TopUpId)
             .HasDatabaseName("IX_WalletTransactions_TopUpId");

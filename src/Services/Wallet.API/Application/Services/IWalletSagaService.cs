@@ -1,4 +1,5 @@
-﻿using Marketplace.Contracts.V1;
+using Marketplace.Contracts.V1;
+using Wallet.API.Application.DTOs;
 
 namespace Wallet.API.Application.Services;
 
@@ -22,13 +23,19 @@ public sealed record SettleTradeResult(
     long GrossGem,
     long FeeGem,
     long SellerNetGem,
-    string? FailureCode)
+    string? FailureCode,
+    SettlementReceipt? Receipt = null)
 {
-    public static SettleTradeResult Settled(Guid tradeId, long grossGem, long feeGem, long sellerNetGem) =>
-        new(true, tradeId, grossGem, feeGem, sellerNetGem, null);
+    public static SettleTradeResult Settled(
+        Guid tradeId,
+        long grossGem,
+        long feeGem,
+        long sellerNetGem,
+        SettlementReceipt receipt) =>
+        new(true, tradeId, grossGem, feeGem, sellerNetGem, null, receipt);
 
     public static SettleTradeResult Rejected(Guid tradeId, string failureCode) =>
-        new(false, tradeId, 0L, 0L, 0L, failureCode);
+        new(false, tradeId, 0L, 0L, 0L, failureCode, null);
 }
 
 public sealed record RefundBuyerFundsResult(
@@ -39,6 +46,19 @@ public interface IWalletSagaService
 {
     Task<HoldBuyerFundsResult> HoldBuyerFundsAsync(
         HoldBuyerFundsCommand command,
+        CancellationToken cancellationToken);
+
+    Task<BidHoldResponse> HoldBidFundsAsync(
+        HoldBidFundsRequest request,
+        CancellationToken cancellationToken);
+
+    Task<BidHoldResponse> AttachBidHoldToTradeAsync(
+        Guid bidId,
+        AttachBidHoldToTradeRequest request,
+        CancellationToken cancellationToken);
+
+    Task ReleaseBidHoldAsync(
+        ReleaseBidHoldCommand command,
         CancellationToken cancellationToken);
 
     Task<SettleTradeResult> SettleTradeAsync(
