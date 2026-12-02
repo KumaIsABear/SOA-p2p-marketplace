@@ -22,6 +22,42 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Inventory.API.Domain.Entities.Game", b =>
+                {
+                    b.Property<Guid>("GameId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("GameCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("GameId");
+
+                    b.HasIndex("GameCode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Games_GameCode");
+
+                    b.ToTable("Games", (string)null);
+                });
+
             modelBuilder.Entity("Inventory.API.Domain.Entities.HttpIdempotencyRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -78,7 +114,9 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Inventory.API.Domain.Entities.Inventory", b =>
                 {
                     b.Property<Guid>("UserId")
-                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("GameId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("Capacity")
@@ -95,7 +133,9 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
-                    b.HasKey("UserId");
+                    b.HasKey("UserId", "GameId");
+
+                    b.HasIndex("GameId");
 
                     b.ToTable("Inventories", null, t =>
                         {
@@ -110,6 +150,15 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ItemId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ItemMetadataJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]");
 
                     b.Property<Guid?>("ListingId")
                         .HasColumnType("uniqueidentifier");
@@ -139,11 +188,11 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ListingId");
 
-                    b.HasIndex("OwnerId");
-
                     b.HasIndex("TemplateId");
 
                     b.HasIndex("TradeId");
+
+                    b.HasIndex("OwnerId", "GameId");
 
                     b.ToTable("InventoryItems", null, t =>
                         {
@@ -186,6 +235,9 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uniqueidentifier");
 
@@ -225,25 +277,27 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("Category")
+                    b.Property<string>("ExternalItemCode")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
-                    b.Property<string>("Rarity")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
                     b.Property<bool>("Tradable")
                         .HasColumnType("bit");
 
                     b.HasKey("TemplateId");
+
+                    b.HasIndex("GameId", "ExternalItemCode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ItemTemplates_Game_ExternalCode");
 
                     b.ToTable("ItemTemplates", (string)null);
                 });
@@ -257,11 +311,22 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BuyerId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset>("DeliveredAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("Quantity")
                         .HasColumnType("int");
+
+                    b.Property<string>("ReceiptSignature")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
 
                     b.Property<Guid>("SellerId")
                         .HasColumnType("uniqueidentifier");
@@ -271,12 +336,19 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
+                    b.Property<Guid>("TransferId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("TradeId");
 
                     b.HasIndex("ItemId");
+
+                    b.HasIndex("TransferId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ItemTransfers_TransferId");
 
                     b.ToTable("ItemTransfers", null, t =>
                         {
@@ -454,17 +526,28 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                     b.ToTable("OutboxState");
                 });
 
-            modelBuilder.Entity("Inventory.API.Domain.Entities.InventoryItem", b =>
+            modelBuilder.Entity("Inventory.API.Domain.Entities.Inventory", b =>
                 {
-                    b.HasOne("Inventory.API.Domain.Entities.Inventory", "Inventory")
-                        .WithMany("Items")
-                        .HasForeignKey("OwnerId")
+                    b.HasOne("Inventory.API.Domain.Entities.Game", "Game")
+                        .WithMany("Inventories")
+                        .HasForeignKey("GameId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Game");
+                });
+
+            modelBuilder.Entity("Inventory.API.Domain.Entities.InventoryItem", b =>
+                {
                     b.HasOne("Inventory.API.Domain.Entities.ItemTemplate", "Template")
                         .WithMany("Items")
                         .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Inventory.API.Domain.Entities.Inventory", "Inventory")
+                        .WithMany("Items")
+                        .HasForeignKey("OwnerId", "GameId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -484,6 +567,17 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                     b.Navigation("Item");
                 });
 
+            modelBuilder.Entity("Inventory.API.Domain.Entities.ItemTemplate", b =>
+                {
+                    b.HasOne("Inventory.API.Domain.Entities.Game", "Game")
+                        .WithMany("Templates")
+                        .HasForeignKey("GameId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Game");
+                });
+
             modelBuilder.Entity("MassTransit.EntityFrameworkCoreIntegration.OutboxMessage", b =>
                 {
                     b.HasOne("MassTransit.EntityFrameworkCoreIntegration.OutboxState", null)
@@ -494,6 +588,13 @@ namespace Inventory.API.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("InboxMessageId", "InboxConsumerId")
                         .HasPrincipalKey("MessageId", "ConsumerId");
+                });
+
+            modelBuilder.Entity("Inventory.API.Domain.Entities.Game", b =>
+                {
+                    b.Navigation("Inventories");
+
+                    b.Navigation("Templates");
                 });
 
             modelBuilder.Entity("Inventory.API.Domain.Entities.Inventory", b =>

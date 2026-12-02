@@ -1,6 +1,7 @@
-﻿using Inventory.API.Application.DTOs;
+using Inventory.API.Application.DTOs;
 using Inventory.API.Application.Services;
 using Inventory.API.Infrastructure.Security;
+using Marketplace.Contracts.V1;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.API.Controllers;
@@ -14,6 +15,38 @@ public sealed class InternalInventoryController : ControllerBase
     public InternalInventoryController(IInventoryService inventoryService)
     {
         _inventoryService = inventoryService;
+    }
+
+    [HttpGet("games")]
+    [RequireServiceCaller("admin", "marketplace")]
+    public async Task<ActionResult<IReadOnlyList<GameDto>>> GetGames(
+        [FromQuery] bool activeOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        var games = await _inventoryService.GetGamesAsync(activeOnly, cancellationToken);
+        return Ok(games);
+    }
+
+    [HttpPost("games")]
+    [RequireServiceCaller("admin")]
+    public async Task<ActionResult<GameDto>> CreateGame(
+        [FromBody] CreateGameRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var created = await _inventoryService.CreateGameAsync(request, cancellationToken);
+        Response.Headers.Location = $"/internal/v1/inventory/games/{created.GameId:D}";
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPatch("games/{gameId:guid}")]
+    [RequireServiceCaller("admin")]
+    public async Task<ActionResult<GameDto>> UpdateGame(
+        [FromRoute] Guid gameId,
+        [FromBody] UpdateGameRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = await _inventoryService.UpdateGameAsync(gameId, request, cancellationToken);
+        return Ok(updated);
     }
 
     [HttpPost("items")]
@@ -83,6 +116,16 @@ public sealed class InternalInventoryController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _inventoryService.GetTradeTransferTraceAsync(tradeId, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("receipts/verify")]
+    [RequireServiceCaller("admin", "marketplace")]
+    public async Task<ActionResult<ReceiptVerificationDto>> VerifyTransferReceipt(
+        [FromBody] TransferReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        var result = await _inventoryService.VerifyTransferReceiptAsync(receipt, cancellationToken);
         return Ok(result);
     }
 }

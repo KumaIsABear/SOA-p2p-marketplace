@@ -1,4 +1,4 @@
-﻿using Inventory.API.Domain.Entities;
+using Inventory.API.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -14,26 +14,13 @@ public sealed class ItemLockConfiguration : IEntityTypeConfiguration<ItemLock>
         });
 
         builder.HasKey(x => x.ListingId);
-
-        builder.Property(x => x.SellerId)
-            .IsRequired();
-
-        builder.Property(x => x.TemplateId)
-            .IsRequired();
-
-        builder.Property(x => x.Quantity)
-            .IsRequired();
-
-        builder.Property(x => x.Status)
-            .IsRequired()
-            .HasConversion<string>()
-            .HasMaxLength(32);
-
-        builder.Property(x => x.LockedAt)
-            .IsRequired();
-
-        builder.Property(x => x.UpdatedAt)
-            .IsRequired();
+        builder.Property(x => x.GameId).IsRequired();
+        builder.Property(x => x.SellerId).IsRequired();
+        builder.Property(x => x.TemplateId).IsRequired();
+        builder.Property(x => x.Quantity).IsRequired();
+        builder.Property(x => x.Status).IsRequired().HasConversion<string>().HasMaxLength(32);
+        builder.Property(x => x.LockedAt).IsRequired();
+        builder.Property(x => x.UpdatedAt).IsRequired();
 
         builder.HasOne(x => x.Item)
             .WithMany()

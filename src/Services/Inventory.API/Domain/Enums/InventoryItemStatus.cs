@@ -1,8 +1,8 @@
-﻿namespace Inventory.API.Domain.Enums;
+namespace Inventory.API.Domain.Enums;
 
 public enum InventoryItemStatus
 {
     Available,
     Locked,
-    PendingSettlement
+    PendingConfirmation
 }

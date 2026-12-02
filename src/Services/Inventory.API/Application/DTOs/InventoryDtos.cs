@@ -1,14 +1,47 @@
-﻿using Inventory.API.Domain.Enums;
+using Inventory.API.Domain.Enums;
+using Marketplace.Contracts.V1;
 
 namespace Inventory.API.Application.DTOs;
+
+public sealed record GameDto(
+    Guid GameId,
+    string GameCode,
+    string Name,
+    bool IsActive,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt
+);
+
+public sealed record CreateGameRequest(
+    string GameCode,
+    string Name,
+    bool IsActive = true
+);
+
+public sealed record UpdateGameRequest(
+    string? Name,
+    bool? IsActive
+);
+
+public sealed record GameInventorySummaryDto(
+    Guid GameId,
+    string GameCode,
+    string GameName,
+    bool IsActive,
+    int Capacity,
+    int UsedSlots
+);
 
 public sealed record InventoryItemDto(
     Guid ItemId,
     Guid OwnerId,
+    Guid GameId,
+    string GameCode,
+    string GameName,
     Guid TemplateId,
+    string ExternalItemCode,
     string Name,
-    string Category,
-    string Rarity,
+    string ItemMetadataJson,
     bool Tradable,
     int Quantity,
     InventoryItemStatus Status,
@@ -18,15 +51,18 @@ public sealed record InventoryItemDto(
 
 public sealed record InventoryViewDto(
     Guid UserId,
+    Guid? GameId,
     int Capacity,
     int UsedSlots,
-    IReadOnlyList<InventoryItemDto> Items
+    IReadOnlyList<InventoryItemDto> Items,
+    IReadOnlyList<GameInventorySummaryDto> Games
 );
 
 public sealed record GrantItemRequest(
     Guid UserId,
     Guid TemplateId,
-    int Quantity
+    int Quantity,
+    string? ItemMetadataJson = null
 );
 
 public sealed record LockItemRequest(
@@ -62,11 +98,24 @@ public sealed record ItemLockStatusDto(
 );
 
 public sealed record ItemTransferTraceDto(
+    Guid TransferId,
     Guid TradeId,
+    Guid GameId,
     Guid ItemId,
     Guid SellerId,
     Guid BuyerId,
     int Quantity,
     ItemTransferStatus Status,
+    DateTimeOffset DeliveredAt,
+    string ReceiptSignature,
+    TransferReceipt Receipt,
     DateTimeOffset UpdatedAt
+);
+
+public sealed record ReceiptVerificationDto(
+    bool Valid,
+    string? Reason,
+    Guid TransferId,
+    Guid TradeId,
+    ItemTransferStatus? CurrentStatus
 );

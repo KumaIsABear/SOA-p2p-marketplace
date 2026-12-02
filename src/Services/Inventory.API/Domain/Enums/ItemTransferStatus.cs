@@ -1,8 +1,8 @@
-﻿namespace Inventory.API.Domain.Enums;
+namespace Inventory.API.Domain.Enums;
 
 public enum ItemTransferStatus
 {
-    PendingSettlement,
+    PendingConfirmation,
     Finalized,
     Reversed
 }

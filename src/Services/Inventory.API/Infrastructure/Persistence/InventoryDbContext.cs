@@ -1,4 +1,4 @@
-﻿using Inventory.API.Domain.Entities;
+using Inventory.API.Domain.Entities;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +10,7 @@ public sealed class InventoryDbContext : DbContext
     {
     }
 
+    public DbSet<Game> Games => Set<Game>();
     public DbSet<ItemTemplate> ItemTemplates => Set<ItemTemplate>();
     public DbSet<Domain.Entities.Inventory> Inventories => Set<Domain.Entities.Inventory>();
     public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();

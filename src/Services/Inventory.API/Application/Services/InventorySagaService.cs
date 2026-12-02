@@ -1,10 +1,11 @@
-﻿using System.Data;
+using System.Data;
 using Inventory.API.Application.Exceptions;
 using Inventory.API.Domain.Entities;
 using Inventory.API.Domain.Enums;
 using Inventory.API.Domain.Errors;
 using Inventory.API.Infrastructure.Options;
 using Inventory.API.Infrastructure.Persistence;
+using Inventory.API.Infrastructure.Security;
 using Marketplace.Contracts.V1;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -15,11 +16,16 @@ public sealed class InventorySagaService : IInventorySagaService
 {
     private readonly InventoryDbContext _dbContext;
     private readonly InventoryOptions _options;
+    private readonly ITransferReceiptSigner _receiptSigner;
 
-    public InventorySagaService(InventoryDbContext dbContext, IOptions<InventoryOptions> options)
+    public InventorySagaService(
+        InventoryDbContext dbContext,
+        IOptions<InventoryOptions> options,
+        ITransferReceiptSigner receiptSigner)
     {
         _dbContext = dbContext;
         _options = options.Value;
+        _receiptSigner = receiptSigner;
     }
 
     public Task<TransferItemSagaResult> HandleTransferItemAsync(
@@ -44,12 +50,12 @@ public sealed class InventorySagaService : IInventorySagaService
                 : command.SellerId;
 
             var firstInventory = firstUserId == command.BuyerId
-                ? await EnsureAndLockInventoryRowAsync(firstUserId, ct)
-                : await LockInventoryRowAsync(firstUserId, ct);
+                ? await EnsureAndLockInventoryRowAsync(firstUserId, command.GameId, ct)
+                : await LockInventoryRowAsync(firstUserId, command.GameId, ct);
 
             var secondInventory = secondUserId == command.BuyerId
-                ? await EnsureAndLockInventoryRowAsync(secondUserId, ct)
-                : await LockInventoryRowAsync(secondUserId, ct);
+                ? await EnsureAndLockInventoryRowAsync(secondUserId, command.GameId, ct)
+                : await LockInventoryRowAsync(secondUserId, command.GameId, ct);
 
             var sellerInventory = firstUserId == command.SellerId ? firstInventory : secondInventory;
             var buyerInventory = firstUserId == command.BuyerId ? firstInventory : secondInventory;
@@ -57,7 +63,7 @@ public sealed class InventorySagaService : IInventorySagaService
             if (buyerInventory is null)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Buyer inventory {command.BuyerId} could not be initialized.");
+                    $"Buyer inventory ({command.BuyerId}, {command.GameId}) could not be initialized.");
             }
 
             var lockedReplay = await TryGetTransferReplayAsync(command, asNoTracking: false, ct);
@@ -77,12 +83,14 @@ public sealed class InventorySagaService : IInventorySagaService
             var lockValid = sellerInventory is not null
                 && item is not null
                 && item.OwnerId == command.SellerId
+                && item.GameId == command.GameId
                 && item.Status == InventoryItemStatus.Locked
                 && item.ListingId == command.ListingId
                 && item.TemplateId == command.TemplateId
                 && item.Quantity == command.Quantity
                 && itemLock is not null
                 && itemLock.Status == ItemLockStatusType.Locked
+                && itemLock.GameId == command.GameId
                 && itemLock.ItemId == command.ItemId
                 && itemLock.SellerId == command.SellerId;
 
@@ -96,7 +104,7 @@ public sealed class InventorySagaService : IInventorySagaService
             }
 
             var buyerItemCount = await _dbContext.InventoryItems
-                .CountAsync(x => x.OwnerId == command.BuyerId, ct);
+                .CountAsync(x => x.OwnerId == command.BuyerId && x.GameId == command.GameId, ct);
 
             var buyerUsedSlots = buyerItemCount + buyerInventory.ReservedSlots;
             if (buyerUsedSlots >= buyerInventory.Capacity)
@@ -109,7 +117,7 @@ public sealed class InventorySagaService : IInventorySagaService
             }
 
             item!.OwnerId = command.BuyerId;
-            item.Status = InventoryItemStatus.PendingSettlement;
+            item.Status = InventoryItemStatus.PendingConfirmation;
             item.TradeId = command.TradeId;
             item.Version++;
 
@@ -118,14 +126,29 @@ public sealed class InventorySagaService : IInventorySagaService
 
             buyerInventory.Version++;
 
+            var transferId = Guid.NewGuid();
+            var receipt = _receiptSigner.CreateSignedReceipt(
+                transferId,
+                command.TradeId,
+                command.GameId,
+                item.ItemId,
+                command.SellerId,
+                command.BuyerId,
+                command.Quantity,
+                now);
+
             var transfer = new ItemTransfer
             {
                 TradeId = command.TradeId,
+                TransferId = transferId,
+                GameId = command.GameId,
                 ItemId = item.ItemId,
                 SellerId = command.SellerId,
                 BuyerId = command.BuyerId,
                 Quantity = command.Quantity,
-                Status = ItemTransferStatus.PendingSettlement,
+                Status = ItemTransferStatus.PendingConfirmation,
+                DeliveredAt = receipt.DeliveredAt,
+                ReceiptSignature = receipt.Signature,
                 UpdatedAt = now
             };
 
@@ -140,7 +163,8 @@ public sealed class InventorySagaService : IInventorySagaService
                 command.ListingId,
                 item.ItemId,
                 command.BuyerId,
-                item.Quantity));
+                item.Quantity,
+                receipt));
         }, cancellationToken);
     }
 
@@ -162,7 +186,7 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemTransfer for trade {command.TradeId} was not found.");
             }
 
-            var sellerInventory = await LockInventoryRowAsync(transferPeek.SellerId, ct);
+            var sellerInventory = await LockInventoryRowAsync(transferPeek.SellerId, transferPeek.GameId, ct);
 
             var transfer = await _dbContext.ItemTransfers
                 .FirstOrDefaultAsync(x => x.TradeId == command.TradeId, ct);
@@ -173,7 +197,9 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemTransfer for trade {command.TradeId} was not found.");
             }
 
-            if (transfer.ItemId != command.ItemId || transfer.BuyerId != command.BuyerId)
+            if (transfer.GameId != command.GameId
+                || transfer.ItemId != command.ItemId
+                || transfer.BuyerId != command.BuyerId)
             {
                 throw new InventoryInvariantViolationException(
                     $"Finalize command payload does not match ItemTransfer for trade {command.TradeId}.");
@@ -192,7 +218,7 @@ public sealed class InventorySagaService : IInventorySagaService
                     command.ItemId);
             }
 
-            if (transfer.Status != ItemTransferStatus.PendingSettlement)
+            if (transfer.Status != ItemTransferStatus.PendingConfirmation)
             {
                 throw new InventoryInvariantViolationException(
                     $"Cannot finalize trade {command.TradeId} from status {transfer.Status}.");
@@ -201,7 +227,7 @@ public sealed class InventorySagaService : IInventorySagaService
             if (sellerInventory is null)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Seller inventory {transfer.SellerId} was not found for trade {command.TradeId}.");
+                    $"Seller inventory ({transfer.SellerId}, {transfer.GameId}) was not found for trade {command.TradeId}.");
             }
 
             var item = await _dbContext.InventoryItems
@@ -209,12 +235,13 @@ public sealed class InventorySagaService : IInventorySagaService
 
             if (item is null
                 || item.OwnerId != command.BuyerId
-                || item.Status != InventoryItemStatus.PendingSettlement
+                || item.GameId != command.GameId
+                || item.Status != InventoryItemStatus.PendingConfirmation
                 || item.TradeId != command.TradeId
                 || item.ListingId != command.ListingId)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Item {command.ItemId} is not in PendingSettlement state matching trade {command.TradeId}.");
+                    $"Item {command.ItemId} is not in PendingConfirmation state matching trade {command.TradeId}.");
             }
 
             var itemLock = await _dbContext.ItemLocks
@@ -267,8 +294,8 @@ public sealed class InventorySagaService : IInventorySagaService
                 ? command.BuyerId
                 : command.SellerId;
 
-            var firstInventory = await LockInventoryRowAsync(firstUserId, ct);
-            var secondInventory = await LockInventoryRowAsync(secondUserId, ct);
+            var firstInventory = await LockInventoryRowAsync(firstUserId, command.GameId, ct);
+            var secondInventory = await LockInventoryRowAsync(secondUserId, command.GameId, ct);
 
             var sellerInventory = firstUserId == command.SellerId ? firstInventory : secondInventory;
             var buyerInventory = firstUserId == command.BuyerId ? firstInventory : secondInventory;
@@ -282,7 +309,8 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemTransfer for trade {command.TradeId} was not found.");
             }
 
-            if (transfer.ItemId != command.ItemId
+            if (transfer.GameId != command.GameId
+                || transfer.ItemId != command.ItemId
                 || transfer.SellerId != command.SellerId
                 || transfer.BuyerId != command.BuyerId)
             {
@@ -320,11 +348,12 @@ public sealed class InventorySagaService : IInventorySagaService
 
             if (item is null
                 || item.OwnerId != command.BuyerId
-                || item.Status != InventoryItemStatus.PendingSettlement
+                || item.GameId != command.GameId
+                || item.Status != InventoryItemStatus.PendingConfirmation
                 || item.TradeId != command.TradeId)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Item {command.ItemId} is not in PendingSettlement state matching trade {command.TradeId}.");
+                    $"Item {command.ItemId} is not in PendingConfirmation state matching trade {command.TradeId}.");
             }
 
             var itemLock = await _dbContext.ItemLocks
@@ -373,7 +402,21 @@ public sealed class InventorySagaService : IInventorySagaService
 
         return ExecuteInLocalTransactionAsync(async ct =>
         {
-            await LockInventoryRowAsync(command.SellerId, ct);
+            var gameId = await _dbContext.ItemLocks
+                .AsNoTracking()
+                .Where(x => x.ListingId == command.ListingId)
+                .Select(x => (Guid?)x.GameId)
+                .FirstOrDefaultAsync(ct)
+                ?? await _dbContext.InventoryItems
+                    .AsNoTracking()
+                    .Where(x => x.ItemId == command.ItemId)
+                    .Select(x => (Guid?)x.GameId)
+                    .FirstOrDefaultAsync(ct);
+
+            if (gameId.HasValue)
+            {
+                await LockInventoryRowAsync(command.SellerId, gameId.Value, ct);
+            }
 
             var now = DateTimeOffset.UtcNow;
 
@@ -408,10 +451,10 @@ public sealed class InventorySagaService : IInventorySagaService
                         $"Locked item {existingLock.ItemId} for listing {command.ListingId} was not found.");
                 }
 
-                if (lockedItem.Status == InventoryItemStatus.PendingSettlement)
+                if (lockedItem.Status == InventoryItemStatus.PendingConfirmation)
                 {
                     throw new InventoryInvariantViolationException(
-                        $"Item {lockedItem.ItemId} is in PendingSettlement and cannot be unlocked.");
+                        $"Item {lockedItem.ItemId} is in PendingConfirmation and cannot be unlocked.");
                 }
 
                 if (lockedItem.OwnerId != command.SellerId)
@@ -457,10 +500,10 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"Cannot create unlock tombstone for listing {command.ListingId} because item {command.ItemId} does not exist.");
             }
 
-            if (targetItem.Status == InventoryItemStatus.PendingSettlement)
+            if (targetItem.Status == InventoryItemStatus.PendingConfirmation)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Item {targetItem.ItemId} is in PendingSettlement and cannot be unlocked.");
+                    $"Item {targetItem.ItemId} is in PendingConfirmation and cannot be unlocked.");
             }
 
             if (targetItem.OwnerId != command.SellerId)
@@ -480,6 +523,7 @@ public sealed class InventorySagaService : IInventorySagaService
             var tombstone = new ItemLock
             {
                 ListingId = command.ListingId,
+                GameId = targetItem.GameId,
                 ItemId = targetItem.ItemId,
                 SellerId = command.SellerId,
                 TemplateId = targetItem.TemplateId,
@@ -522,7 +566,8 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"Cannot replay transfer for trade {command.TradeId} because it has already been reversed.");
             }
 
-            if (existingTransfer.ItemId != command.ItemId
+            if (existingTransfer.GameId != command.GameId
+                || existingTransfer.ItemId != command.ItemId
                 || existingTransfer.SellerId != command.SellerId
                 || existingTransfer.BuyerId != command.BuyerId
                 || existingTransfer.Quantity != command.Quantity)
@@ -530,6 +575,17 @@ public sealed class InventorySagaService : IInventorySagaService
                 throw new InventoryInvariantViolationException(
                     $"Transfer replay payload mismatch for trade {command.TradeId}.");
             }
+
+            var replayReceipt = new TransferReceipt(
+                existingTransfer.TransferId,
+                existingTransfer.TradeId,
+                existingTransfer.GameId,
+                existingTransfer.ItemId,
+                existingTransfer.SellerId,
+                existingTransfer.BuyerId,
+                existingTransfer.Quantity,
+                existingTransfer.DeliveredAt,
+                existingTransfer.ReceiptSignature);
 
             return TransferItemSagaResult.Succeeded(new ItemTransferredEvent(
                 command.CorrelationId,
@@ -539,7 +595,8 @@ public sealed class InventorySagaService : IInventorySagaService
                 command.ListingId,
                 existingTransfer.ItemId,
                 existingTransfer.BuyerId,
-                existingTransfer.Quantity));
+                existingTransfer.Quantity,
+                replayReceipt));
         }
 
         var rejectionQuery = asNoTracking
@@ -597,26 +654,27 @@ public sealed class InventorySagaService : IInventorySagaService
 
     private async Task<Domain.Entities.Inventory?> EnsureAndLockInventoryRowAsync(
         Guid userId,
+        Guid gameId,
         CancellationToken cancellationToken)
     {
         if (_dbContext.Database.IsSqlServer())
         {
             await _dbContext.Database.ExecuteSqlRawAsync(
                 """
-                IF NOT EXISTS (SELECT 1 FROM [Inventories] WITH (UPDLOCK, HOLDLOCK) WHERE [UserId] = {0})
+                IF NOT EXISTS (SELECT 1 FROM [Inventories] WITH (UPDLOCK, HOLDLOCK) WHERE [UserId] = {0} AND [GameId] = {1})
                 BEGIN
-                    INSERT INTO [Inventories] ([UserId], [Capacity], [ReservedSlots], [Version])
-                    VALUES ({0}, {1}, 0, 1);
+                    INSERT INTO [Inventories] ([UserId], [GameId], [Capacity], [ReservedSlots], [Version])
+                    VALUES ({0}, {1}, {2}, 0, 1);
                 END
                 """,
-                [userId, _options.DefaultCapacity],
+                [userId, gameId, _options.DefaultCapacity],
                 cancellationToken);
 
-            return await LockInventoryRowAsync(userId, cancellationToken);
+            return await LockInventoryRowAsync(userId, gameId, cancellationToken);
         }
 
         var existing = await _dbContext.Inventories
-            .SingleOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+            .SingleOrDefaultAsync(x => x.UserId == userId && x.GameId == gameId, cancellationToken);
 
         if (existing is not null)
         {
@@ -626,6 +684,7 @@ public sealed class InventorySagaService : IInventorySagaService
         var created = new Domain.Entities.Inventory
         {
             UserId = userId,
+            GameId = gameId,
             Capacity = _options.DefaultCapacity,
             ReservedSlots = 0,
             Version = 1
@@ -638,19 +697,21 @@ public sealed class InventorySagaService : IInventorySagaService
 
     private async Task<Domain.Entities.Inventory?> LockInventoryRowAsync(
         Guid userId,
+        Guid gameId,
         CancellationToken cancellationToken)
     {
         if (_dbContext.Database.IsSqlServer())
         {
             return await _dbContext.Inventories
                 .FromSqlRaw(
-                    "SELECT [UserId], [Capacity], [ReservedSlots], [Version] FROM [Inventories] WITH (UPDLOCK, ROWLOCK) WHERE [UserId] = {0}",
-                    userId)
+                    "SELECT [UserId], [GameId], [Capacity], [ReservedSlots], [Version] FROM [Inventories] WITH (UPDLOCK, ROWLOCK) WHERE [UserId] = {0} AND [GameId] = {1}",
+                    userId,
+                    gameId)
                 .SingleOrDefaultAsync(cancellationToken);
         }
 
         return await _dbContext.Inventories
-            .SingleOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+            .SingleOrDefaultAsync(x => x.UserId == userId && x.GameId == gameId, cancellationToken);
     }
 
     private async Task<T> ExecuteInLocalTransactionAsync<T>(
@@ -675,6 +736,7 @@ public sealed class InventorySagaService : IInventorySagaService
     {
         if (command.OperationId == Guid.Empty
             || command.TradeId == Guid.Empty
+            || command.GameId == Guid.Empty
             || command.ListingId == Guid.Empty
             || command.ItemId == Guid.Empty
             || command.TemplateId == Guid.Empty
@@ -695,6 +757,7 @@ public sealed class InventorySagaService : IInventorySagaService
     {
         if (command.OperationId == Guid.Empty
             || command.TradeId == Guid.Empty
+            || command.GameId == Guid.Empty
             || command.ListingId == Guid.Empty
             || command.ItemId == Guid.Empty
             || command.BuyerId == Guid.Empty)
@@ -707,6 +770,7 @@ public sealed class InventorySagaService : IInventorySagaService
     {
         if (command.OperationId == Guid.Empty
             || command.TradeId == Guid.Empty
+            || command.GameId == Guid.Empty
             || command.ListingId == Guid.Empty
             || command.ItemId == Guid.Empty
             || command.SellerId == Guid.Empty

@@ -25,7 +25,8 @@ public sealed record ItemTransferredEvent(
     Guid ListingId,
     Guid ItemId,
     Guid BuyerId,
-    int Quantity
+    int Quantity,
+    TransferReceipt? Receipt = null
 );
 
 public sealed record ItemTransferFailedEvent(
@@ -43,7 +44,8 @@ public sealed record TradeSettledEvent(
     Guid TradeId,
     long GrossGem,
     long FeeGem,
-    long SellerNetGem
+    long SellerNetGem,
+    SettlementReceipt? Receipt = null
 );
 
 public sealed record TradeSettlementRejectedEvent(

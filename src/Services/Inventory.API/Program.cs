@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Inventory.API.Application.Services;
@@ -7,6 +7,7 @@ using Inventory.API.Infrastructure.Http;
 using Inventory.API.Infrastructure.Messaging;
 using Inventory.API.Infrastructure.Options;
 using Inventory.API.Infrastructure.Persistence;
+using Inventory.API.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,7 @@ builder.Services.Configure<SeedOptions>(builder.Configuration.GetSection(SeedOpt
 builder.Services.Configure<InventoryOptions>(builder.Configuration.GetSection(InventoryOptions.SectionName));
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<ServiceAuthOptions>(builder.Configuration.GetSection(ServiceAuthOptions.SectionName));
+builder.Services.Configure<ReceiptSigningOptions>(builder.Configuration.GetSection(ReceiptSigningOptions.SectionName));
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<InventoryDbContext>(options =>
@@ -75,6 +77,7 @@ builder.Services
     });
 
 builder.Services.AddAuthorization();
+builder.Services.AddSingleton<ITransferReceiptSigner, TransferReceiptSigner>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<IInventorySagaService, InventorySagaService>();
 builder.Services.AddInventoryMassTransit(builder.Configuration);

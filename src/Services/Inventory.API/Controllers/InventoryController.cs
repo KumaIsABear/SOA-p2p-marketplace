@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using Inventory.API.Application.DTOs;
 using Inventory.API.Application.Exceptions;
 using Inventory.API.Application.Services;
@@ -21,7 +21,9 @@ public sealed class InventoryController : ControllerBase
 
     [HttpGet("items")]
     [Authorize(Roles = "Player")]
-    public async Task<ActionResult<InventoryViewDto>> GetMyInventory(CancellationToken cancellationToken)
+    public async Task<ActionResult<InventoryViewDto>> GetMyInventory(
+        [FromQuery] Guid? gameId = null,
+        CancellationToken cancellationToken = default)
     {
         var sub = User.FindFirstValue("sub");
         if (!Guid.TryParse(sub, out var userId) || userId == Guid.Empty)
@@ -32,7 +34,17 @@ public sealed class InventoryController : ControllerBase
                 "Authenticated token is missing a valid user subject.");
         }
 
-        var view = await _inventoryService.GetPlayerInventoryAsync(userId, cancellationToken);
+        var view = await _inventoryService.GetPlayerInventoryAsync(userId, gameId, cancellationToken);
         return Ok(view);
+    }
+
+    [HttpGet("games")]
+    [Authorize]
+    public async Task<ActionResult<IReadOnlyList<GameDto>>> GetGames(
+        [FromQuery] bool activeOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        var games = await _inventoryService.GetGamesAsync(activeOnly, cancellationToken);
+        return Ok(games);
     }
 }

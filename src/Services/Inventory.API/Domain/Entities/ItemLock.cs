@@ -1,10 +1,11 @@
-﻿using Inventory.API.Domain.Enums;
+using Inventory.API.Domain.Enums;
 
 namespace Inventory.API.Domain.Entities;
 
 public sealed class ItemLock
 {
     public Guid ListingId { get; set; }
+    public Guid GameId { get; set; }
     public Guid ItemId { get; set; }
     public Guid SellerId { get; set; }
     public Guid TemplateId { get; set; }

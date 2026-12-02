@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Inventory.API.Infrastructure.Persistence.Configurations;
@@ -13,7 +13,7 @@ public sealed class InventoryConfiguration : IEntityTypeConfiguration<Domain.Ent
             table.HasCheckConstraint("CK_Inventories_ReservedSlots_NonNegative", "[ReservedSlots] >= 0");
         });
 
-        builder.HasKey(x => x.UserId);
+        builder.HasKey(x => new { x.UserId, x.GameId });
 
         builder.Property(x => x.Capacity)
             .IsRequired()
@@ -26,5 +26,10 @@ public sealed class InventoryConfiguration : IEntityTypeConfiguration<Domain.Ent
         builder.Property(x => x.Version)
             .IsRequired()
             .IsConcurrencyToken();
+
+        builder.HasOne(x => x.Game)
+            .WithMany(x => x.Inventories)
+            .HasForeignKey(x => x.GameId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
