@@ -34,6 +34,7 @@ public sealed record TradeCompletedEvent(
     DateTimeOffset OccurredAt,
     ListingSnapshot Listing,
     Guid TradeId,
+    Guid GameId,
     Guid BuyerId,
     Guid SellerId,
     Guid TemplateId,
@@ -53,4 +54,18 @@ public sealed record TradeFailedEvent(
     Guid ListingId,
     string FailureCode,
     DateTimeOffset FailedAt
+);
+
+public sealed record ListingBidPlacedEvent(
+    Guid CorrelationId,
+    Guid OperationId,
+    DateTimeOffset OccurredAt,
+    ListingSnapshot Listing
+);
+
+public sealed record ListingExpiredEvent(
+    Guid CorrelationId,
+    Guid OperationId,
+    DateTimeOffset OccurredAt,
+    ListingSnapshot Listing
 );

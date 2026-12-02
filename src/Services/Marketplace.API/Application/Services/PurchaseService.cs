@@ -37,7 +37,7 @@ public sealed class PurchaseService : IPurchaseService
         _economyOptions = economyOptions.Value;
     }
 
-    public async Task<PurchaseAcceptedDto> PurchaseAsync(
+    public async Task<PurchaseAcceptedDto> PurchaseListingAsync(
         Guid buyerId,
         Guid listingId,
         string idempotencyKey,

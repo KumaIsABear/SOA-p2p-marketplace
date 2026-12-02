@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Marketplace.API.Application.Common;
 using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
@@ -14,8 +15,9 @@ namespace Marketplace.API.Application.Services;
 
 public sealed class ListingRecoveryService : IListingRecoveryService
 {
-    private const string CreateListingOperation = "MKT-01";
+    private const string CreateListingOperation = "CreateListing";
     private const string RetriesExhaustedCode = "RECOVERY_RETRIES_EXHAUSTED";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly MarketplaceDbContext _db;
     private readonly IInventoryClient _inventoryClient;
@@ -119,6 +121,8 @@ public sealed class ListingRecoveryService : IListingRecoveryService
             .AsNoTracking()
             .Where(x => x.CurrentState != nameof(TradeStatus.Completed)
                 && x.CurrentState != nameof(TradeStatus.Failed)
+                && x.CurrentState != nameof(TradeStatus.AwaitingConfirmation)
+                && x.CurrentState != nameof(TradeStatus.Disputed)
                 && !x.RequiresReview
                 && x.UpdatedAt <= cutoff)
             .OrderBy(x => x.UpdatedAt)
@@ -234,7 +238,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
         var saga = await _db.SagaStates.SingleOrDefaultAsync(x => x.TradeId == tradeId, ct);
         if (saga is null
             || saga.RequiresReview
-            || saga.CurrentState is nameof(TradeStatus.Completed) or nameof(TradeStatus.Failed)
+            || saga.CurrentState is nameof(TradeStatus.Completed) or nameof(TradeStatus.Failed) or nameof(TradeStatus.AwaitingConfirmation) or nameof(TradeStatus.Disputed)
             || saga.UpdatedAt > cutoff)
         {
             return false;
@@ -255,6 +259,13 @@ public sealed class ListingRecoveryService : IListingRecoveryService
             saga.RetryCount = 0;
             saga.UpdatedAt = now;
 
+            if (walletTrace?.SettlementReceipt is not null)
+            {
+                var receiptJson = JsonSerializer.Serialize(walletTrace.SettlementReceipt, JsonOptions);
+                saga.SettlementReceiptJson = receiptJson;
+                trade.SettlementReceiptJson = receiptJson;
+            }
+
             trade.Status = TradeStatus.Finalizing;
             trade.UpdatedAt = now;
 
@@ -263,7 +274,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
 
             var endpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.InventoryCommandsUri);
             await endpoint.Send(
-                new FinalizeItemTransferCommand(tradeId, nextOpId, tradeId, saga.ListingId, saga.ItemId, saga.BuyerId),
+                new FinalizeItemTransferCommand(tradeId, nextOpId, tradeId, saga.GameId, saga.ListingId, saga.ItemId, saga.BuyerId),
                 ct
             );
 
@@ -300,6 +311,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                         OccurredAt: now,
                         Listing: listing.ToSnapshot(),
                         TradeId: tradeId,
+                        GameId: saga.GameId,
                         BuyerId: saga.BuyerId,
                         SellerId: saga.SellerId,
                         TemplateId: saga.TemplateId,
@@ -336,7 +348,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
 
             var endpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.WalletCommandsUri);
             await endpoint.Send(
-                new RefundBuyerFundsCommand(tradeId, nextOpId, tradeId, saga.BuyerId, saga.GrossGem),
+                new RefundBuyerFundsCommand(tradeId, nextOpId, tradeId, saga.BuyerId, saga.GrossGem, saga.WinningBidId),
                 ct
             );
 
@@ -365,14 +377,34 @@ public sealed class ListingRecoveryService : IListingRecoveryService
             var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == saga.ListingId, ct);
             if (listing is not null && listing.Status == ListingStatus.Processing)
             {
-                listing.Status = ListingStatus.Active;
-                listing.Version += 1;
-                listing.UpdatedAt = now;
+                if (listing.ListingType == ListingType.Auction)
+                {
+                    listing.Status = ListingStatus.Expired;
+                    listing.Version += 1;
+                    listing.UpdatedAt = now;
 
-                await _publishEndpoint.Publish(
-                    new ListingReactivatedEvent(saga.ListingId, opId, now, listing.ToSnapshot()),
-                    ct
-                );
+                    await _publishEndpoint.Publish(
+                        new ListingExpiredEvent(saga.ListingId, opId, now, listing.ToSnapshot()),
+                        ct
+                    );
+
+                    var invEndpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.InventoryCommandsUri);
+                    await invEndpoint.Send(
+                        new UnlockItemCommand(saga.ListingId, Guid.NewGuid(), listing.ListingId, listing.ItemId, listing.SellerId),
+                        ct
+                    );
+                }
+                else
+                {
+                    listing.Status = ListingStatus.Active;
+                    listing.Version += 1;
+                    listing.UpdatedAt = now;
+
+                    await _publishEndpoint.Publish(
+                        new ListingReactivatedEvent(saga.ListingId, opId, now, listing.ToSnapshot()),
+                        ct
+                    );
+                }
             }
 
             await _publishEndpoint.Publish(
@@ -432,6 +464,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                         saga.TradeId,
                         saga.CurrentOperationId,
                         saga.TradeId,
+                        saga.GameId,
                         saga.ListingId,
                         saga.ItemId,
                         saga.TemplateId,
@@ -455,7 +488,8 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                         saga.SellerId,
                         saga.GrossGem,
                         saga.FeeGem,
-                        saga.SellerNetGem
+                        saga.SellerNetGem,
+                        saga.WinningBidId
                     ),
                     ct
                 );
@@ -469,6 +503,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                         saga.TradeId,
                         saga.CurrentOperationId,
                         saga.TradeId,
+                        saga.GameId,
                         saga.ListingId,
                         saga.ItemId,
                         saga.BuyerId
@@ -485,6 +520,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                         saga.TradeId,
                         saga.CurrentOperationId,
                         saga.TradeId,
+                        saga.GameId,
                         saga.ListingId,
                         saga.ItemId,
                         saga.SellerId,
@@ -498,7 +534,7 @@ public sealed class ListingRecoveryService : IListingRecoveryService
                 AddStep(saga.TradeId, "RefundBuyerFunds", "Retrying", null, now);
                 var refundQueue = await _sendEndpointProvider.GetSendEndpoint(QueueNames.WalletCommandsUri);
                 await refundQueue.Send(
-                    new RefundBuyerFundsCommand(saga.TradeId, saga.CurrentOperationId, saga.TradeId, saga.BuyerId, saga.GrossGem),
+                    new RefundBuyerFundsCommand(saga.TradeId, saga.CurrentOperationId, saga.TradeId, saga.BuyerId, saga.GrossGem, saga.WinningBidId),
                     ct
                 );
                 break;

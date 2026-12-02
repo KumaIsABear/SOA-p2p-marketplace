@@ -40,6 +40,26 @@ public sealed class InternalMarketplaceController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("disputes")]
+    public async Task<ActionResult<TradePageDto>> GetDisputes(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var result = await _service.GetDisputesAsync(page, pageSize, ct);
+        return Ok(result);
+    }
+
+    [HttpPost("trades/{tradeId:guid}/resolve-dispute")]
+    public async Task<ActionResult<TradeDto>> ResolveDispute(
+        [FromRoute] Guid tradeId,
+        [FromBody] ResolveDisputeRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.ResolveDisputeAsync(tradeId, request, ct);
+        return Ok(result);
+    }
+
     [HttpGet("stats")]
     public async Task<ActionResult<MarketListingStatsDto>> GetStats(CancellationToken ct)
     {

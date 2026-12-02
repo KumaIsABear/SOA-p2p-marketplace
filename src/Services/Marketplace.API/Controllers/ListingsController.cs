@@ -55,7 +55,7 @@ public sealed class ListingsController : ControllerBase
         CancellationToken ct)
     {
         var buyerId = GetCurrentUserId();
-        var result = await _purchaseService.PurchaseAsync(buyerId, listingId, idempotencyKey ?? string.Empty, ct);
+        var result = await _purchaseService.PurchaseListingAsync(buyerId, listingId, idempotencyKey ?? string.Empty, ct);
         Response.Headers.Location = result.StatusUrl;
         return Accepted(result);
     }

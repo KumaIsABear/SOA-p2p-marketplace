@@ -1,17 +1,24 @@
+using System.Text.Json;
+using Marketplace.API.Application.Common;
+using Marketplace.API.Application.Options;
 using Marketplace.API.Domain.Entities;
 using Marketplace.API.Domain.Enums;
 using Marketplace.API.Infrastructure.Persistence;
 using Marketplace.Contracts.V1;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using Marketplace.API.Application.Common;
+using Microsoft.Extensions.Options;
 
 namespace Marketplace.API.Infrastructure.Messaging;
 
 public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaState>
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public State HoldingFunds { get; private set; } = null!;
     public State Transferring { get; private set; } = null!;
+    public State AwaitingConfirmation { get; private set; } = null!;
+    public State Disputed { get; private set; } = null!;
     public State Settling { get; private set; } = null!;
     public State Finalizing { get; private set; } = null!;
     public State ReversingItem { get; private set; } = null!;
@@ -66,6 +73,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                             CorrelationId: ctx.Saga.TradeId,
                             OperationId: nextOpId,
                             TradeId: ctx.Saga.TradeId,
+                            GameId: ctx.Saga.GameId,
                             ListingId: ctx.Saga.ListingId,
                             ItemId: ctx.Saga.ItemId,
                             TemplateId: ctx.Saga.TemplateId,
@@ -93,14 +101,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                     await UpdateTradeAsync(db, ctx.Saga.TradeId, TradeStatus.Failed, failureCode, now, now, ctx.CancellationToken);
                     AddStep(db, ctx.Saga.TradeId, "HoldBuyerFunds", "Rejected", failureCode, now);
 
-                    var snapshot = await ReactivateListingAsync(db, ctx.Saga.ListingId, now, ctx.CancellationToken);
-                    if (snapshot is not null)
-                    {
-                        await ctx.Publish(
-                            new ListingReactivatedEvent(ctx.Saga.ListingId, opId, now, snapshot),
-                            ctx.CancellationToken
-                        );
-                    }
+                    await ReleaseListingOnFailureAsync(ctx, db, ctx.Saga.ListingId, opId, now, ctx.CancellationToken);
 
                     await ctx.Publish(
                         new TradeFailedEvent(ctx.Saga.TradeId, opId, now, ctx.Saga.TradeId, ctx.Saga.ListingId, failureCode, now),
@@ -114,35 +115,33 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
             Ignore(BuyerFundsHoldFailed),
 
             When(ItemTransferred)
-                .TransitionTo(Settling)
+                .TransitionTo(AwaitingConfirmation)
                 .ThenAsync(async ctx =>
                 {
                     var now = DateTimeOffset.UtcNow;
-                    var nextOpId = Guid.NewGuid();
                     var db = GetDb(ctx);
+                    var economyOptions = GetEconomyOptions(ctx);
+                    var confirmSeconds = Math.Max(10, economyOptions.ConfirmWindowSeconds);
+                    var deadline = now.AddSeconds(confirmSeconds);
+                    var receiptJson = JsonSerializer.Serialize(ctx.Message.Receipt, JsonOptions);
 
-                    ctx.Saga.CurrentOperationId = nextOpId;
+                    ctx.Saga.CurrentOperationId = Guid.NewGuid();
                     ctx.Saga.RetryCount = 0;
+                    ctx.Saga.ConfirmDeadlineAt = deadline;
+                    ctx.Saga.TransferReceiptJson = receiptJson;
                     ctx.Saga.UpdatedAt = now;
 
-                    await UpdateTradeAsync(db, ctx.Saga.TradeId, TradeStatus.Settling, null, null, now, ctx.CancellationToken);
-                    AddStep(db, ctx.Saga.TradeId, "TransferItem", "Succeeded", null, now);
-                    AddStep(db, ctx.Saga.TradeId, "SettleTrade", "Pending", null, now);
+                    var trade = await db.TradeHistories.SingleOrDefaultAsync(x => x.TradeId == ctx.Saga.TradeId, ctx.CancellationToken);
+                    if (trade is not null)
+                    {
+                        trade.Status = TradeStatus.AwaitingConfirmation;
+                        trade.ConfirmDeadlineAt = deadline;
+                        trade.TransferReceiptJson = receiptJson;
+                        trade.UpdatedAt = now;
+                    }
 
-                    var endpoint = await ctx.GetSendEndpoint(QueueNames.WalletCommandsUri);
-                    await endpoint.Send(
-                        new SettleTradeCommand(
-                            CorrelationId: ctx.Saga.TradeId,
-                            OperationId: nextOpId,
-                            TradeId: ctx.Saga.TradeId,
-                            BuyerId: ctx.Saga.BuyerId,
-                            SellerId: ctx.Saga.SellerId,
-                            GrossGem: ctx.Saga.GrossGem,
-                            FeeGem: ctx.Saga.FeeGem,
-                            SellerNetGem: ctx.Saga.SellerNetGem
-                        ),
-                        ctx.CancellationToken
-                    );
+                    AddStep(db, ctx.Saga.TradeId, "TransferItem", "Succeeded", null, now);
+                    AddStep(db, ctx.Saga.TradeId, "AwaitingConfirmation", "Pending", null, now);
                 }),
 
             When(ItemTransferFailed)
@@ -170,11 +169,24 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                             OperationId: nextOpId,
                             TradeId: ctx.Saga.TradeId,
                             BuyerId: ctx.Saga.BuyerId,
-                            Amount: ctx.Saga.GrossGem
+                            Amount: ctx.Saga.GrossGem,
+                            WinningBidId: ctx.Saga.WinningBidId
                         ),
                         ctx.CancellationToken
                     );
                 })
+        );
+
+        During(AwaitingConfirmation,
+            Ignore(BuyerFundsHeld),
+            Ignore(ItemTransferred),
+            Ignore(ItemTransferFailed)
+        );
+
+        During(Disputed,
+            Ignore(BuyerFundsHeld),
+            Ignore(ItemTransferred),
+            Ignore(ItemTransferFailed)
         );
 
         During(Settling,
@@ -189,12 +201,21 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                     var now = DateTimeOffset.UtcNow;
                     var nextOpId = Guid.NewGuid();
                     var db = GetDb(ctx);
+                    var receiptJson = JsonSerializer.Serialize(ctx.Message.Receipt, JsonOptions);
 
                     ctx.Saga.CurrentOperationId = nextOpId;
                     ctx.Saga.RetryCount = 0;
+                    ctx.Saga.SettlementReceiptJson = receiptJson;
                     ctx.Saga.UpdatedAt = now;
 
-                    await UpdateTradeAsync(db, ctx.Saga.TradeId, TradeStatus.Finalizing, null, null, now, ctx.CancellationToken);
+                    var trade = await db.TradeHistories.SingleOrDefaultAsync(x => x.TradeId == ctx.Saga.TradeId, ctx.CancellationToken);
+                    if (trade is not null)
+                    {
+                        trade.Status = TradeStatus.Finalizing;
+                        trade.SettlementReceiptJson = receiptJson;
+                        trade.UpdatedAt = now;
+                    }
+
                     AddStep(db, ctx.Saga.TradeId, "SettleTrade", "Succeeded", null, now);
                     AddStep(db, ctx.Saga.TradeId, "FinalizeItemTransfer", "Pending", null, now);
 
@@ -204,6 +225,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                             CorrelationId: ctx.Saga.TradeId,
                             OperationId: nextOpId,
                             TradeId: ctx.Saga.TradeId,
+                            GameId: ctx.Saga.GameId,
                             ListingId: ctx.Saga.ListingId,
                             ItemId: ctx.Saga.ItemId,
                             BuyerId: ctx.Saga.BuyerId
@@ -236,6 +258,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                             CorrelationId: ctx.Saga.TradeId,
                             OperationId: nextOpId,
                             TradeId: ctx.Saga.TradeId,
+                            GameId: ctx.Saga.GameId,
                             ListingId: ctx.Saga.ListingId,
                             ItemId: ctx.Saga.ItemId,
                             SellerId: ctx.Saga.SellerId,
@@ -274,7 +297,8 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                             OperationId: nextOpId,
                             TradeId: ctx.Saga.TradeId,
                             BuyerId: ctx.Saga.BuyerId,
-                            Amount: ctx.Saga.GrossGem
+                            Amount: ctx.Saga.GrossGem,
+                            WinningBidId: ctx.Saga.WinningBidId
                         ),
                         ctx.CancellationToken
                     );
@@ -301,14 +325,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                     await UpdateTradeAsync(db, ctx.Saga.TradeId, TradeStatus.Failed, failureCode, now, now, ctx.CancellationToken);
                     AddStep(db, ctx.Saga.TradeId, "RefundBuyerFunds", "Succeeded", null, now);
 
-                    var snapshot = await ReactivateListingAsync(db, ctx.Saga.ListingId, now, ctx.CancellationToken);
-                    if (snapshot is not null)
-                    {
-                        await ctx.Publish(
-                            new ListingReactivatedEvent(ctx.Saga.ListingId, opId, now, snapshot),
-                            ctx.CancellationToken
-                        );
-                    }
+                    await ReleaseListingOnFailureAsync(ctx, db, ctx.Saga.ListingId, opId, now, ctx.CancellationToken);
 
                     await ctx.Publish(
                         new TradeFailedEvent(ctx.Saga.TradeId, opId, now, ctx.Saga.TradeId, ctx.Saga.ListingId, failureCode, now),
@@ -346,6 +363,7 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
                                 OccurredAt: now,
                                 Listing: snapshot,
                                 TradeId: ctx.Saga.TradeId,
+                                GameId: ctx.Saga.GameId,
                                 BuyerId: ctx.Saga.BuyerId,
                                 SellerId: ctx.Saga.SellerId,
                                 TemplateId: ctx.Saga.TemplateId,
@@ -381,6 +399,9 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
 
     private static MarketplaceDbContext GetDb<T>(BehaviorContext<TradeSagaState, T> ctx) where T : class =>
         ctx.GetPayload<IServiceProvider>().GetRequiredService<MarketplaceDbContext>();
+
+    private static EconomyOptions GetEconomyOptions<T>(BehaviorContext<TradeSagaState, T> ctx) where T : class =>
+        ctx.GetPayload<IServiceProvider>().GetRequiredService<IOptions<EconomyOptions>>().Value;
 
     private static void AddStep(
         MarketplaceDbContext db,
@@ -422,20 +443,45 @@ public sealed class TradeSagaStateMachine : MassTransitStateMachine<TradeSagaSta
         trade.UpdatedAt = updatedAt;
     }
 
-    private static async Task<ListingSnapshot?> ReactivateListingAsync(
+    private static async Task ReleaseListingOnFailureAsync<T>(
+        BehaviorContext<TradeSagaState, T> ctx,
         MarketplaceDbContext db,
         Guid listingId,
+        Guid opId,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct) where T : class
     {
         var listing = await db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
         if (listing is null || listing.Status != ListingStatus.Processing)
-            return null;
+            return;
+
+        if (listing.ListingType == ListingType.Auction)
+        {
+            listing.Status = ListingStatus.Expired;
+            listing.Version += 1;
+            listing.UpdatedAt = now;
+
+            await ctx.Publish(
+                new ListingExpiredEvent(listingId, opId, now, listing.ToSnapshot()),
+                ct
+            );
+
+            var invEndpoint = await ctx.GetSendEndpoint(QueueNames.InventoryCommandsUri);
+            await invEndpoint.Send(
+                new UnlockItemCommand(listingId, Guid.NewGuid(), listing.ListingId, listing.ItemId, listing.SellerId),
+                ct
+            );
+            return;
+        }
 
         listing.Status = ListingStatus.Active;
         listing.Version += 1;
         listing.UpdatedAt = now;
-        return listing.ToSnapshot();
+
+        await ctx.Publish(
+            new ListingReactivatedEvent(listingId, opId, now, listing.ToSnapshot()),
+            ct
+        );
     }
 
     private static async Task<ListingSnapshot?> MarkListingSoldAsync(

@@ -13,10 +13,14 @@ namespace Marketplace.API.Controllers;
 public sealed class TradesController : ControllerBase
 {
     private readonly ITradeQueryService _tradeQueryService;
+    private readonly ITradeEscrowService _tradeEscrowService;
 
-    public TradesController(ITradeQueryService tradeQueryService)
+    public TradesController(
+        ITradeQueryService tradeQueryService,
+        ITradeEscrowService tradeEscrowService)
     {
         _tradeQueryService = tradeQueryService;
+        _tradeEscrowService = tradeEscrowService;
     }
 
     [HttpGet("history")]
@@ -41,6 +45,47 @@ public sealed class TradesController : ControllerBase
     {
         var userId = GetAuthenticatedUserId();
         var result = await _tradeQueryService.GetTradeAsync(userId, tradeId, ct);
+        return Ok(result);
+    }
+
+    [HttpPost("trades/{tradeId:guid}/confirm")]
+    public async Task<ActionResult<TradeDto>> ConfirmTrade(
+        [FromRoute] Guid tradeId,
+        CancellationToken ct)
+    {
+        var buyerId = GetAuthenticatedUserId();
+        var result = await _tradeEscrowService.ConfirmTradeAsync(buyerId, tradeId, ct);
+        return Ok(result);
+    }
+
+    [HttpPost("trades/{tradeId:guid}/dispute")]
+    public async Task<ActionResult<TradeDto>> DisputeTrade(
+        [FromRoute] Guid tradeId,
+        [FromBody] DisputeTradeRequest request,
+        CancellationToken ct)
+    {
+        var buyerId = GetAuthenticatedUserId();
+        var result = await _tradeEscrowService.DisputeTradeAsync(buyerId, tradeId, request, ct);
+        return Ok(result);
+    }
+
+    [HttpGet("trades/{tradeId:guid}/receipt")]
+    public async Task<ActionResult<TradeReceiptDto>> GetReceipt(
+        [FromRoute] Guid tradeId,
+        CancellationToken ct)
+    {
+        var userId = GetAuthenticatedUserId();
+        var result = await _tradeEscrowService.GetReceiptAsync(userId, tradeId, ct);
+        return Ok(result);
+    }
+
+    [HttpPost("trades/{tradeId:guid}/receipt/verify")]
+    public async Task<ActionResult<ReceiptVerificationDto>> VerifyReceipt(
+        [FromRoute] Guid tradeId,
+        CancellationToken ct)
+    {
+        var userId = GetAuthenticatedUserId();
+        var result = await _tradeEscrowService.VerifyReceiptAsync(userId, tradeId, ct);
         return Ok(result);
     }
 

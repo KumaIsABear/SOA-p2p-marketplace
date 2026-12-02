@@ -16,5 +16,7 @@ public interface IInternalMarketplaceService
         CancellationToken ct
     );
 
+    Task<TradePageDto> GetDisputesAsync(int page, int pageSize, CancellationToken ct);
+    Task<TradeDto> ResolveDisputeAsync(Guid tradeId, ResolveDisputeRequest request, CancellationToken ct);
     Task<MarketListingStatsDto> GetStatsAsync(CancellationToken ct);
 }

@@ -73,9 +73,10 @@ public sealed record DisputeTradeRequest(
 );
 
 public sealed record ResolveDisputeRequest(
+    string Decision,
+    string Reason,
     Guid ActorId,
-    string Resolution,
-    string Reason
+    Guid OperationId
 );
 
 public sealed record TradeReceiptDto(
@@ -111,6 +112,8 @@ public sealed record SagaStepDto(
 public sealed record MarketTradeTraceDto(
     TradeDto Trade,
     Guid CorrelationId,
+    TransferReceipt? TransferReceipt,
+    SettlementReceipt? SettlementReceipt,
     IReadOnlyList<SagaStepDto> Steps
 );
 

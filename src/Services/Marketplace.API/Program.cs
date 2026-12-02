@@ -97,7 +97,9 @@ builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IInternalMarketplaceService, InternalMarketplaceService>();
 builder.Services.AddScoped<IListingRecoveryService, ListingRecoveryService>();
 builder.Services.AddScoped<IAuctionClosingService, AuctionClosingService>();
+builder.Services.AddScoped<ITradeEscrowService, TradeEscrowService>();
 builder.Services.AddHostedService<AuctionClosingWorker>();
+builder.Services.AddHostedService<AutoConfirmWorker>();
 builder.Services.AddHostedService<ListingRecoveryWorker>();
 
 builder.Services.AddMarketplaceMessaging(builder.Configuration);

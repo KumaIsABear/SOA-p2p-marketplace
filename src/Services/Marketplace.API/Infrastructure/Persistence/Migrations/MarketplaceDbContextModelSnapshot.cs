@@ -22,6 +22,41 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Marketplace.API.Domain.Entities.Bid", b =>
+                {
+                    b.Property<Guid>("BidId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("Amount")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("BidderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ListingId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("BidId");
+
+                    b.HasIndex("BidderId", "Status");
+
+                    b.HasIndex("ListingId", "CreatedAt");
+
+                    b.ToTable("Bids", (string)null);
+                });
+
             modelBuilder.Entity("Marketplace.API.Domain.Entities.HttpIdempotencyRecord", b =>
                 {
                     b.Property<Guid>("RecordId")
@@ -85,13 +120,22 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                    b.Property<int>("BidCount")
+                        .HasColumnType("int");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<long?>("CurrentHighestBid")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("EndsAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ExternalItemCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<int>("FeeBasisPoints")
                         .HasColumnType("int");
@@ -99,8 +143,24 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<long>("FeeGem")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("GameCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GameName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<long>("GrossGem")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid?>("HighestBidderId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTimeOffset?>("InventoryUnlockedAt")
                         .HasColumnType("datetimeoffset");
@@ -108,26 +168,35 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ItemId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ItemMetadataJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]");
+
                     b.Property<string>("ItemName")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
-                    b.Property<long>("PolicyVersion")
+                    b.Property<string>("ListingType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<long>("MinBidIncrement")
                         .HasColumnType("bigint");
 
                     b.Property<int>("Quantity")
                         .HasColumnType("int");
 
-                    b.Property<string>("Rarity")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<Guid>("SellerId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<long>("SellerNetGem")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("StartingPrice")
                         .HasColumnType("bigint");
 
                     b.Property<string>("Status")
@@ -145,13 +214,21 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetimeoffset");
 
                     b.Property<long>("Version")
+                        .IsConcurrencyToken()
                         .HasColumnType("bigint");
+
+                    b.Property<Guid?>("WinningBidId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("ListingId");
 
                     b.HasIndex("ItemId");
 
+                    b.HasIndex("GameId", "Status");
+
                     b.HasIndex("Status", "UpdatedAt");
+
+                    b.HasIndex("ListingType", "Status", "EndsAt");
 
                     b.HasIndex("SellerId", "Status", "CreatedAt");
 
@@ -203,7 +280,20 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<DateTimeOffset?>("ConfirmDeadlineAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("ConfirmedAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("DisputeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTimeOffset?>("DisputedAt")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<string>("FailureCode")
@@ -212,6 +302,9 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("FeeGem")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<long>("GrossGem")
                         .HasColumnType("bigint");
@@ -239,6 +332,9 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<long>("SellerNetGem")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("SettlementReceiptJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -247,11 +343,17 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TemplateId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("TransferReceiptJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<long>("UnitPrice")
                         .HasColumnType("bigint");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("WinningBidId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("TradeId");
 
@@ -261,6 +363,8 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("BuyerId", "IdempotencyKey")
                         .IsUnique();
+
+                    b.HasIndex("Status", "ConfirmDeadlineAt");
 
                     b.HasIndex("BuyerId", "Status", "CreatedAt");
 
@@ -278,6 +382,9 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BuyerId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("ConfirmDeadlineAt")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<Guid>("CurrentOperationId")
                         .HasColumnType("uniqueidentifier");
 
@@ -286,12 +393,19 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<string>("DisputeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("FailureReason")
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
                     b.Property<long>("FeeGem")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<long>("GrossGem")
                         .HasColumnType("bigint");
@@ -317,17 +431,26 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.Property<long>("SellerNetGem")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("SettlementReceiptJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<Guid>("TemplateId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("TradeId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("TransferReceiptJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<long>("UnitPrice")
                         .HasColumnType("bigint");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("WinningBidId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("CorrelationId");
 
@@ -507,6 +630,15 @@ namespace Marketplace.API.Infrastructure.Persistence.Migrations
                     b.HasIndex("Created");
 
                     b.ToTable("OutboxState");
+                });
+
+            modelBuilder.Entity("Marketplace.API.Domain.Entities.Bid", b =>
+                {
+                    b.HasOne("Marketplace.API.Domain.Entities.Listing", null)
+                        .WithMany()
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Marketplace.API.Domain.Entities.SagaStep", b =>
