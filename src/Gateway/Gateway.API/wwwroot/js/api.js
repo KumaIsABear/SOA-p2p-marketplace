@@ -1062,6 +1062,14 @@ export async function openReceiptModal(tradeId) {
     const sr = receiptData?.settlementReceipt || null;
     const invVer = verifyData?.inventoryReceipt || null;
     const walVer = verifyData?.walletReceipt || null;
+    // Hide seller payout and fee breakdown when viewed by the buyer
+    const session = getSession();
+    const currentUserId = String(session?.user?.userId || "").toLowerCase();
+    const currentRole = String(session?.user?.role || "");
+    const isStaff = currentRole === "PlatformAdmin" || currentRole === "CS";
+    const buyerId = String(sr?.buyerId || tr?.buyerId || "").toLowerCase();
+    const sellerId = String(sr?.sellerId || tr?.sellerId || "").toLowerCase();
+    const isBuyerView = Boolean(!isStaff && currentUserId && buyerId && currentUserId === buyerId && currentUserId !== sellerId);
 
     const renderVerifyPill = (check) => {
       if (!check) return "";
@@ -1081,7 +1089,7 @@ export async function openReceiptModal(tradeId) {
           ${receiptData?.status ? statusBadge(receiptData.status) : ""}
         </div>
         <button type="button" id="btnVerifyReceiptNow" class="btn btn-sm btn-primary" ${verifyLoading ? "disabled" : ""}>
-          ${verifyLoading ? `<span class="spinner"></span> Đang xác thực...` : "🔐 Verify Receipt (HMAC)"}
+          ${verifyLoading ? `<span class="spinner"></span> Đang xác thực...` : "🔐 Kiểm tra xác thực biên lai"}
         </button>
       </div>
 
@@ -1137,13 +1145,17 @@ export async function openReceiptModal(tradeId) {
             sr
               ? `
             <div class="item-kv-list">
-              <div class="item-kv"><span class="text-muted">grossGem</span><strong class="mono">${formatGem(sr.grossGem)} Gem</strong></div>
-              <div class="item-kv"><span class="text-muted">feeGem (TaxBurn)</span><strong class="mono text-warning">${formatGem(sr.feeGem)} Gem</strong></div>
-              <div class="item-kv"><span class="text-muted">sellerNetGem</span><strong class="mono text-success">${formatGem(sr.sellerNetGem)} Gem</strong></div>
+              <div class="item-kv"><span class="text-muted">${isBuyerView ? "Tổng thanh toán (grossGem)" : "grossGem"}</span><strong class="mono">${formatGem(sr.grossGem)} Gem</strong></div>
+              ${
+                !isBuyerView
+                  ? `<div class="item-kv"><span class="text-muted">feeGem (TaxBurn)</span><strong class="mono text-warning">${formatGem(sr.feeGem)} Gem</strong></div>
+              <div class="item-kv"><span class="text-muted">sellerNetGem</span><strong class="mono text-success">${formatGem(sr.sellerNetGem)} Gem</strong></div>`
+                  : ""
+              }
               <div class="item-kv"><span class="text-muted">buyerId</span>${renderIdChip(sr.buyerId)}</div>
               <div class="item-kv"><span class="text-muted">sellerId</span>${renderIdChip(sr.sellerId)}</div>
               <div class="item-kv"><span class="text-muted">settledAt</span><span>${escapeHtml(formatDateTime(sr.settledAt))}</span></div>
-              <div class="item-kv"><span class="text-muted">ledgerEntryIds</span><span class="mono">${Array.isArray(sr.ledgerEntryIds) ? `${sr.ledgerEntryIds.length} bút toán` : "—"}</span></div>
+              <div class="item-kv"><span class="text-muted">ledgerEntryIds</span><span class="mono">${Array.isArray(sr.ledgerEntryIds) ? (isBuyerView ? "Đã đối chiếu sổ cái ví" : `${sr.ledgerEntryIds.length} bút toán (Trừ Buyer / Cộng Seller / Đốt phí)`) : "—"}</span></div>
               <div class="item-kv"><span class="text-muted">HMAC Signature</span>${renderIdChip(sr.signature, "sig")}</div>
             </div>
             ${walVer ? `<div class="receipt-check-note ${walVer.verified ? "text-success" : "text-danger"}">${escapeHtml(walVer.message)}</div>` : ""}

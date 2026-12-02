@@ -21,7 +21,9 @@ import {
 function computeEstimateFeeBigInt(grossVal) {
   try {
     const gross = BigInt(String(grossVal || "0").replace(/[^\d]/g, "") || "0");
-    const fee = (gross * 500n) / 10000n; // ước tính theo mức mặc định 500 bps (5%), server tính theo cấu hình TaxBurn hiện hành
+    const rawFee = (gross * 500n) / 10000n;
+    // Default 5% estimate with 5 Gem minimum floor
+    const fee = gross > 0n ? (rawFee < 5n ? (gross < 5n ? gross : 5n) : rawFee) : 0n;
     const net = gross - fee;
     return { gross, fee, net };
   } catch {
@@ -129,8 +131,8 @@ export function createInventoryModule(appCtx) {
         <!-- FixedPrice Fields -->
         <div id="fixedPriceFields" class="form-row">
           <div class="form-group">
-            <label for="listUnitPrice">Đơn giá bán — unitPrice (Gem / 1 item, tối thiểu 1 Gem)</label>
-            <input id="listUnitPrice" type="number" min="1" step="1" value="500" placeholder="Nhập giá bán ≥ 1 Gem..." />
+            <label for="listUnitPrice">Đơn giá bán — unitPrice (Gem / 1 item, tối thiểu 10 Gem)</label>
+            <input id="listUnitPrice" type="number" min="10" step="1" value="500" placeholder="Nhập giá bán ≥ 10 Gem..." />
           </div>
         </div>
 
@@ -138,8 +140,8 @@ export function createInventoryModule(appCtx) {
         <div id="auctionFields" class="hidden">
           <div class="form-row">
             <div class="form-group">
-              <label for="listStartingPrice">Giá khởi điểm — startingPrice (Gem, ≥ 1)</label>
-              <input id="listStartingPrice" type="number" min="1" step="1" value="500" placeholder="≥ 1 Gem" />
+              <label for="listStartingPrice">Giá khởi điểm — startingPrice (Gem, ≥ 10)</label>
+              <input id="listStartingPrice" type="number" min="10" step="1" value="500" placeholder="≥ 10 Gem" />
             </div>
             <div class="form-group">
               <label for="listMinBidIncrement">Bước giá tối thiểu — minBidIncrement (Gem, ≥ 1)</label>
@@ -167,7 +169,7 @@ export function createInventoryModule(appCtx) {
             <span id="previewGross" class="mono">0 Gem</span>
           </div>
           <div class="fee-preview-row">
-            <span class="text-muted">Phí sàn dự kiến (TaxBurn, mặc định 5% — áp dụng % hiện hành từ PlatformAdmin):</span>
+            <span class="text-muted">Phí sàn dự kiến (TaxBurn, mặc định 5%, tối thiểu 5 Gem — áp dụng % hiện hành từ PlatformAdmin):</span>
             <span id="previewFee" class="mono text-warning">-0 Gem</span>
           </div>
           <div class="fee-preview-row total">
@@ -268,8 +270,8 @@ export function createInventoryModule(appCtx) {
         const minBidIncrement = Number(minIncInput.value);
         const durationSeconds = Number(durationInput.value);
 
-        if (!Number.isInteger(startingPrice) || startingPrice < 1) {
-          showToast("Giá khởi điểm không hợp lệ", "Vui lòng nhập số nguyên ≥ 1 Gem.", "warning");
+        if (!Number.isInteger(startingPrice) || startingPrice < 10) {
+          showToast("Giá khởi điểm không hợp lệ", "Vui lòng nhập số nguyên ≥ 10 Gem.", "warning");
           return;
         }
         if (!Number.isInteger(minBidIncrement) || minBidIncrement < 1) {
@@ -291,8 +293,8 @@ export function createInventoryModule(appCtx) {
         });
       } else {
         const unitPrice = Number(unitPriceInput.value);
-        if (!Number.isInteger(unitPrice) || unitPrice < 1) {
-          showToast("Đơn giá không hợp lệ", "Vui lòng nhập số nguyên ≥ 1 Gem.", "warning");
+        if (!Number.isInteger(unitPrice) || unitPrice < 10) {
+          showToast("Đơn giá không hợp lệ", "Vui lòng nhập số nguyên ≥ 10 Gem.", "warning");
           return;
         }
 
@@ -495,7 +497,7 @@ export function createInventoryModule(appCtx) {
                           item.status === "Locked"
                             ? "Đang khóa (Locked)"
                             : item.status === "PendingConfirmation"
-                              ? "Đang chờ xác nhận Escrow (PendingConfirmation)"
+                              ? "Đang chờ xác nhận Escrow"
                               : "Không khả dụng";
 
                         return `

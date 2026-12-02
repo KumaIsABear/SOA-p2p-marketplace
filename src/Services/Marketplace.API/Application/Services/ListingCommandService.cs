@@ -71,13 +71,13 @@ public sealed class ListingCommandService : IListingCommandService
 
         if (request.ListingType == ListingType.FixedPrice)
         {
-            if (request.UnitPrice < 1)
-                errors.Add("unitPrice must be at least 1 Gem for FixedPrice listings.");
+            if (request.UnitPrice < PriceCalculator.MinimumListingPriceGem)
+                errors.Add($"unitPrice must be at least {PriceCalculator.MinimumListingPriceGem} Gem for FixedPrice listings.");
         }
         else if (request.ListingType == ListingType.Auction)
         {
-            if (request.StartingPrice < 1)
-                errors.Add("startingPrice must be at least 1 Gem for Auction listings.");
+            if (request.StartingPrice < PriceCalculator.MinimumListingPriceGem)
+                errors.Add($"startingPrice must be at least {PriceCalculator.MinimumListingPriceGem} Gem for Auction listings.");
             if (request.MinBidIncrement < 1)
                 errors.Add("minBidIncrement must be at least 1 Gem.");
             if (request.DurationSeconds is < 15 or > 604_800)

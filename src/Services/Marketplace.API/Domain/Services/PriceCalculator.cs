@@ -4,6 +4,8 @@ public readonly record struct TradeAmounts(long GrossGem, long FeeGem, long Sell
 
 public static class PriceCalculator
 {
+    public const long MinimumListingPriceGem = 10;
+    public const long MinimumFeeGem = 5;
     private const long BasisPointsScale = 10_000;
 
     public static TradeAmounts ComputeTradeAmounts(long unitPrice, int quantity, int feeBasisPoints)
@@ -26,7 +28,11 @@ public static class PriceCalculator
         if (feeBasisPoints is < 0 or > 10_000)
             throw new ArgumentOutOfRangeException(nameof(feeBasisPoints));
 
-        long feeGem = (long)((Int128)grossGem * feeBasisPoints / BasisPointsScale);
+        long rawFee = (long)((Int128)grossGem * feeBasisPoints / BasisPointsScale);
+        // Apply 5 Gem minimum TaxBurn floor when platform fee is enabled
+        long feeGem = feeBasisPoints > 0
+            ? Math.Min(grossGem, Math.Max(MinimumFeeGem, rawFee))
+            : 0;
         long sellerNetGem = checked(grossGem - feeGem);
 
         return new TradeAmounts(grossGem, feeGem, sellerNetGem);

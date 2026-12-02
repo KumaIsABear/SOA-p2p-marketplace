@@ -30,7 +30,7 @@ import {
 const SAGA_MAIN_STEPS = [
   { key: "HoldingFunds", label: "1. HoldingFunds" },
   { key: "Transferring", label: "2. Transferring" },
-  { key: "AwaitingConfirmation", label: "3. AwaitingConfirmation" },
+  { key: "AwaitingConfirmation", label: "3. Awaiting Confirmation" },
   { key: "Settling", label: "4. Settling" },
   { key: "Finalizing", label: "5. Finalizing" },
   { key: "Completed", label: "6. Completed" },
@@ -58,7 +58,10 @@ const TRADE_STATUSES = [
 
 function computeFeeBigInt(gross) {
   try {
-    return (BigInt(String(gross ?? 0)) * 500n) / 10000n;
+    const g = BigInt(String(gross ?? 0));
+    if (g <= 0n) return 0n;
+    const raw = (g * 500n) / 10000n;
+    return raw < 5n ? (g < 5n ? g : 5n) : raw;
   } catch {
     return 0n;
   }
@@ -536,7 +539,8 @@ export function createMarketplaceModule(appCtx) {
             </div>
             ${
               isBuyer
-                ? `<div style="display:flex;gap:6px;">
+                ? `<div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    <button type="button" class="btn btn-sm btn-secondary" data-saga-inspect="${escapeHtml(trade?.itemId || "")}" data-saga-game="${escapeHtml(trade?.gameId || "")}">🔍 Kiểm tra hàng đã giao</button>
                     <button type="button" class="btn btn-sm btn-success" data-saga-confirm="${escapeHtml(tradeId)}">✓ Xác nhận nhận hàng</button>
                     <button type="button" class="btn btn-sm btn-danger" data-saga-dispute="${escapeHtml(tradeId)}">⚠ Khiếu nại</button>
                   </div>`
@@ -576,9 +580,9 @@ export function createMarketplaceModule(appCtx) {
         trade?.grossGem !== undefined
           ? `
         <div class="kv-grid">
-          <div class="kv-cell"><div class="kv-cell-label">grossGem</div><strong class="mono text-warning">${formatGem(trade.grossGem)} Gem</strong></div>
-          <div class="kv-cell"><div class="kv-cell-label">feeGem (TaxBurn)</div><strong class="mono">${formatGem(trade.feeGem)} Gem</strong></div>
-          <div class="kv-cell"><div class="kv-cell-label">sellerNetGem</div><strong class="mono text-success">${formatGem(trade.sellerNetGem)} Gem</strong></div>
+          <div class="kv-cell"><div class="kv-cell-label">${isBuyer ? "Tổng thanh toán (grossGem)" : "grossGem"}</div><strong class="mono text-warning">${formatGem(trade.grossGem)} Gem</strong></div>
+          ${!isBuyer ? `<div class="kv-cell"><div class="kv-cell-label">feeGem (TaxBurn)</div><strong class="mono">${formatGem(trade.feeGem)} Gem</strong></div>
+          <div class="kv-cell"><div class="kv-cell-label">sellerNetGem</div><strong class="mono text-success">${formatGem(trade.sellerNetGem)} Gem</strong></div>` : ""}
           <div class="kv-cell">
             <div class="kv-cell-label">Biên lai chữ ký HMAC</div>
             <div style="display:flex;flex-wrap:wrap;gap:4px;">
@@ -608,11 +612,11 @@ export function createMarketplaceModule(appCtx) {
 
       <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
         <button type="button" class="btn btn-xs btn-secondary" data-saga-receipt="${escapeHtml(tradeId)}" ${!trade?.hasTransferReceipt && !trade?.hasSettlementReceipt && !["AwaitingConfirmation", "Disputed", "Completed"].includes(status) ? "disabled" : ""}>
-          🧾 Xem biên lai &amp; Verify Receipt
+          🧾 Xem biên lai &amp; Kiểm tra xác thực
         </button>
       </div>
 
-      <pre class="json-box">${escapeHtml(JSON.stringify(trade || { tradeId, status }, null, 2))}</pre>
+      <pre class="json-box">${escapeHtml(JSON.stringify(isBuyer && trade ? (({ feeGem, sellerNetGem, ...rest }) => rest)(trade) : (trade || { tradeId, status }), null, 2))}</pre>
     `;
   }
 
@@ -644,6 +648,32 @@ export function createMarketplaceModule(appCtx) {
     if (!body) return;
 
     const wireInnerActions = () => {
+      body.querySelector("[data-saga-inspect]")?.addEventListener("click", async (e) => {
+        const itemId = e.currentTarget.dataset.sagaInspect;
+        const gameId = e.currentTarget.dataset.sagaGame;
+        const url = gameId
+          ? `/api/v1/inventory/items?gameId=${encodeURIComponent(gameId)}`
+          : "/api/v1/inventory/items";
+        const invRes = await apiRequest(url);
+        if (!invRes.ok || !invRes.data) {
+          showToast("Không thể đọc kho đồ", problemMessage(invRes), "danger");
+          return;
+        }
+        const items = invRes.data.items || invRes.data.Items || [];
+        const found = items.find(
+          (it) => String(it.itemId || it.ItemId || "").toLowerCase() === String(itemId || "").toLowerCase()
+        );
+        if (!found) {
+          showToast("Chưa thấy vật phẩm trong kho", "Vui lòng đợi 1-2 giây rồi bấm lại hoặc mở tab Kho đồ.", "warning");
+          return;
+        }
+        showToast(
+          "Vật phẩm đã có trong kho Buyer",
+          `Trạng thái hiện tại: ${found.status || "PendingConfirmation"} (đang khóa chờ xác nhận).`,
+          "info"
+        );
+        openInspectModal(found);
+      });
       body.querySelector("[data-saga-confirm]")?.addEventListener("click", async () => {
         await confirmTrade(tradeId, () => pollOnce());
       });
@@ -1057,7 +1087,7 @@ export function createMarketplaceModule(appCtx) {
                 <th>Trade ID</th>
                 <th>Chiều</th>
                 <th>Game / Vật phẩm</th>
-                <th>gross / fee / net</th>
+                <th>Giá trị (Gem)</th>
                 <th>Trạng thái Escrow &amp; Thời hạn</th>
                 <th>Thời gian</th>
                 <th>Thao tác Escrow &amp; Biên lai</th>
@@ -1093,10 +1123,9 @@ export function createMarketplaceModule(appCtx) {
                             </td>
                             <td class="mono" style="white-space:nowrap;">
                               <div>${formatGem(t.grossGem)} Gem</div>
-                              <div style="font-size:11px;">
-                                <span class="text-warning">-${formatGem(t.feeGem)}</span> /
-                                <span class="text-success">+${formatGem(t.sellerNetGem)}</span>
-                              </div>
+                              ${isBuyer
+  ? `<div style="font-size:11px;" class="text-muted">Tổng thanh toán</div>`
+  : `<div style="font-size:11px;"><span class="text-warning">-${formatGem(t.feeGem)}</span> / <span class="text-success">+${formatGem(t.sellerNetGem)}</span></div>`}
                             </td>
                             <td>
                               <div>${statusBadge(t.status)}</div>

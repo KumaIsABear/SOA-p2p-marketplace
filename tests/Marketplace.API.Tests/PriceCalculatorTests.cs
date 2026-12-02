@@ -5,10 +5,13 @@ namespace Marketplace.API.Tests;
 public sealed class PriceCalculatorTests
 {
     [Theory]
+    [InlineData(10, 1, 500, 10, 5, 5)]
+    [InlineData(19, 1, 500, 19, 5, 14)]
+    [InlineData(99, 1, 500, 99, 5, 94)]
+    [InlineData(100, 1, 500, 100, 5, 95)]
     [InlineData(1000, 1, 500, 1000, 50, 950)]
-    [InlineData(19, 1, 500, 19, 0, 19)]
     [InlineData(333, 3, 500, 999, 49, 950)]
-    public void ComputeTradeAmounts_FloorsFeeAndPreservesInvariant(
+    public void ComputeTradeAmounts_AppliesMinimumFeeFloorAndPreservesInvariant(
         long unitPrice, int quantity, int feeBps, long gross, long fee, long net)
     {
         var amounts = PriceCalculator.ComputeTradeAmounts(unitPrice, quantity, feeBps);
@@ -19,6 +22,7 @@ public sealed class PriceCalculatorTests
     }
 
     [Theory]
+    [InlineData(50, 500, 50, 5, 45)]
     [InlineData(1500, 500, 1500, 75, 1425)]
     [InlineData(1500, 1000, 1500, 150, 1350)]
     [InlineData(100, 0, 100, 0, 100)]
