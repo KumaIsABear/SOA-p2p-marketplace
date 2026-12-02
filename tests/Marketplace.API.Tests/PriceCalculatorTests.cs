@@ -5,18 +5,6 @@ namespace Marketplace.API.Tests;
 public sealed class PriceCalculatorTests
 {
     [Theory]
-    [InlineData(1000, 2000, 800, 1200)]
-    [InlineData(1, 2000, 1, 1)]
-    [InlineData(101, 2000, 81, 121)]
-    public void ComputeBounds_MatchesCeilingMinAndFloorMax(
-        long referencePrice, int bandBps, long expectedMin, long expectedMax)
-    {
-        var bounds = PriceCalculator.ComputeBounds(referencePrice, bandBps);
-        Assert.Equal(expectedMin, bounds.MinUnitPrice);
-        Assert.Equal(expectedMax, bounds.MaxUnitPrice);
-    }
-
-    [Theory]
     [InlineData(1000, 1, 500, 1000, 50, 950)]
     [InlineData(19, 1, 500, 19, 0, 19)]
     [InlineData(333, 3, 500, 999, 49, 950)]
@@ -31,13 +19,17 @@ public sealed class PriceCalculatorTests
     }
 
     [Theory]
-    [InlineData(799, false)]
-    [InlineData(800, true)]
-    [InlineData(1200, true)]
-    [InlineData(1201, false)]
-    public void UT01_IsWithinBounds_AcceptsInclusiveBoundsAndRejectsOutside(long unitPrice, bool expected)
+    [InlineData(1500, 500, 1500, 75, 1425)]
+    [InlineData(1500, 1000, 1500, 150, 1350)]
+    [InlineData(100, 0, 100, 0, 100)]
+    public void ComputeTradeAmountsFromGross_ComputesDynamicFee(
+        long grossGem, int feeBps, long expectedGross, long expectedFee, long expectedNet)
     {
-        Assert.Equal(expected, PriceCalculator.IsWithinBounds(unitPrice, 800, 1200));
+        var amounts = PriceCalculator.ComputeTradeAmountsFromGross(grossGem, feeBps);
+        Assert.Equal(expectedGross, amounts.GrossGem);
+        Assert.Equal(expectedFee, amounts.FeeGem);
+        Assert.Equal(expectedNet, amounts.SellerNetGem);
+        Assert.Equal(amounts.GrossGem, amounts.FeeGem + amounts.SellerNetGem);
     }
 
     [Theory]

@@ -19,6 +19,8 @@ namespace Marketplace.API.Tests;
 
 public sealed class TradeSagaFaultTests
 {
+    private static readonly Guid GameId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+
     [Fact]
     public async Task SG04_SettlementRejected_ReversesItemBeforeRefundingFundsAndReactivatesListing()
     {
@@ -317,6 +319,7 @@ public sealed class TradeSagaFaultTests
     {
         return new ServiceCollection()
             .AddLogging()
+            .AddSingleton(Options.Create(new EconomyOptions { FeeBasisPoints = 500, ConfirmWindowSeconds = 60 }))
             .AddScoped<MarketplaceDbContext>(_ => dbFixture.CreateContext())
             .AddMassTransitTestHarness(cfg =>
             {
@@ -352,18 +355,21 @@ public sealed class TradeSagaFaultTests
         {
             ListingId = seed.ListingId,
             SellerId = seed.SellerId,
+            GameId = GameId,
+            GameCode = "CHRONO_BLADE",
+            GameName = "Chrono Blade",
             ItemId = seed.ItemId,
             TemplateId = seed.TemplateId,
+            ExternalItemCode = "CB_LONGSWORD_01",
             ItemName = "Dragon Fang Sword",
-            Category = "Weapon",
-            Rarity = "Legendary",
+            ItemMetadataJson = "[]",
             Quantity = 1,
+            ListingType = ListingType.FixedPrice,
             UnitPrice = 1000,
             GrossGem = 1000,
             FeeGem = 50,
             SellerNetGem = 950,
             FeeBasisPoints = 500,
-            PolicyVersion = 1,
             Status = ListingStatus.Processing,
             Version = 2,
             CreatedAt = now,
@@ -374,6 +380,7 @@ public sealed class TradeSagaFaultTests
         {
             TradeId = seed.TradeId,
             ListingId = seed.ListingId,
+            GameId = GameId,
             BuyerId = seed.BuyerId,
             SellerId = seed.SellerId,
             ItemId = seed.ItemId,
@@ -395,6 +402,7 @@ public sealed class TradeSagaFaultTests
             CorrelationId = seed.TradeId,
             TradeId = seed.TradeId,
             ListingId = seed.ListingId,
+            GameId = GameId,
             BuyerId = seed.BuyerId,
             SellerId = seed.SellerId,
             ItemId = seed.ItemId,

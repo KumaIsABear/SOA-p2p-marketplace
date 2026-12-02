@@ -15,6 +15,8 @@ namespace Marketplace.API.Tests;
 
 public sealed class CancelPurchaseRaceTests
 {
+    private static readonly Guid GameId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -33,6 +35,9 @@ public sealed class CancelPurchaseRaceTests
         auth.GetAccessStatusAsync(buyerId, Arg.Any<CancellationToken>())
             .Returns(new AuthAccessStatusDto(buyerId, "Player", "Active", true, 1));
 
+        var feeProvider = Substitute.For<IPlatformFeeProvider>();
+        feeProvider.GetFeeBasisPointsAsync(Arg.Any<CancellationToken>()).Returns(500);
+
         IDistributedListingLock listingLock = useDistributedLock
             ? new InMemoryDistributedListingLock()
             : new NoOpDistributedListingLock();
@@ -49,18 +54,21 @@ public sealed class CancelPurchaseRaceTests
                 {
                     ListingId = listingId,
                     SellerId = sellerId,
+                    GameId = GameId,
+                    GameCode = "CHRONO_BLADE",
+                    GameName = "Chrono Blade",
                     ItemId = Guid.NewGuid(),
                     TemplateId = Guid.NewGuid(),
+                    ExternalItemCode = "CB_LONGSWORD_01",
                     ItemName = $"Race Blade #{i}",
-                    Category = "Weapon",
-                    Rarity = "Rare",
+                    ItemMetadataJson = "[]",
                     Quantity = 1,
+                    ListingType = ListingType.FixedPrice,
                     UnitPrice = 1000,
                     GrossGem = 1000,
                     FeeGem = 50,
                     SellerNetGem = 950,
                     FeeBasisPoints = 500,
-                    PolicyVersion = 1,
                     Status = ListingStatus.Active,
                     Version = 2,
                     CreatedAt = now,
@@ -79,7 +87,8 @@ public sealed class CancelPurchaseRaceTests
                     ctx,
                     auth,
                     Substitute.For<IInventoryClient>(),
-                    Substitute.For<IPricePolicyProvider>(),
+                    Substitute.For<IWalletClient>(),
+                    feeProvider,
                     listingLock,
                     bus.PublishEndpoint,
                     bus.SendEndpointProvider,
@@ -106,8 +115,8 @@ public sealed class CancelPurchaseRaceTests
                     ctx,
                     auth,
                     listingLock,
-                    bus.SendEndpointProvider,
                     bus.PublishEndpoint,
+                    bus.SendEndpointProvider,
                     economy
                 );
 

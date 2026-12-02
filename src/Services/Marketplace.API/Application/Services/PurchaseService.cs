@@ -69,7 +69,7 @@ public sealed class PurchaseService : IPurchaseService
         if (lease is null)
             throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently being purchased by another buyer.");
 
-        var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
+        var listing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
         if (listing is null)
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
         if (listing.ListingType != ListingType.FixedPrice)
@@ -80,11 +80,27 @@ public sealed class PurchaseService : IPurchaseService
             throw new MarketplaceApiException(422, MarketplaceErrorCodes.SelfPurchase, "You cannot purchase your own listing.");
 
         var now = DateTimeOffset.UtcNow;
+        var expectedVersion = listing.Version;
         var tradeId = Guid.NewGuid();
         var operationId = Guid.NewGuid();
 
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+
+        var updated = await _db.Listings
+            .Where(x => x.ListingId == listingId
+                && x.Status == ListingStatus.Active
+                && x.ListingType == ListingType.FixedPrice
+                && x.Version == expectedVersion)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Status, ListingStatus.Processing)
+                .SetProperty(x => x.Version, expectedVersion + 1)
+                .SetProperty(x => x.UpdatedAt, now), ct);
+
+        if (updated == 0)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingNotActive, "Listing is no longer active.");
+
         listing.Status = ListingStatus.Processing;
-        listing.Version++;
+        listing.Version = expectedVersion + 1;
         listing.UpdatedAt = now;
 
         var trade = new TradeHistory
@@ -153,14 +169,8 @@ public sealed class PurchaseService : IPurchaseService
             ct
         );
 
-        try
-        {
-            await _db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing was modified concurrently.");
-        }
+        await _db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return ToAcceptedDto(trade);
     }

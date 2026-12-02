@@ -1,4 +1,3 @@
-using Marketplace.API.Application.Common;
 using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
 using Marketplace.API.Application.Options;
@@ -16,6 +15,8 @@ namespace Marketplace.API.Tests;
 
 public sealed class ListingRecoveryTests
 {
+    private static readonly Guid GameId = Guid.Parse("20000000-0000-4000-8000-000000000001");
+
     [Fact]
     public async Task MK03_UnknownLockReply_Returns202PendingLock_ReplaysSameId_ThenRecoversToActiveWhenLocked()
     {
@@ -31,13 +32,13 @@ public sealed class ListingRecoveryTests
         auth.GetAccessStatusAsync(sellerId, Arg.Any<CancellationToken>())
             .Returns(new AuthAccessStatusDto(sellerId, "Player", "Active", true, 1));
 
-        var policy = Substitute.For<IPricePolicyProvider>();
-        policy.GetRequiredPolicyAsync(templateId, Arg.Any<CancellationToken>())
-            .Returns(new PricePolicySnapshot(templateId, 1000, 1000, 2000, 800, 1200, 1, DateTimeOffset.UtcNow));
+        var feeProvider = Substitute.For<IPlatformFeeProvider>();
+        feeProvider.GetFeeBasisPointsAsync(Arg.Any<CancellationToken>())
+            .Returns(500);
 
         var inventory = Substitute.For<IInventoryClient>();
         inventory.GetItemAsync(itemId, Arg.Any<CancellationToken>())
-            .Returns(new InventoryItemDto(itemId, sellerId, templateId, "Dragon Blade", "Weapon", "Legendary", true, 1, "Available", null, null));
+            .Returns(new InventoryItemDto(itemId, sellerId, GameId, "CHRONO_BLADE", "Chrono Blade", templateId, "CB_LONGSWORD_01", "Dragon Blade", "[]", true, 1, "Available", null, null));
         inventory.LockItemAsync(Arg.Any<LockItemRequestDto>(), Arg.Any<CancellationToken>())
             .Returns(new LockCallResult(LockCallOutcomeType.UnknownFailure));
 
@@ -50,7 +51,8 @@ public sealed class ListingRecoveryTests
                 ctx,
                 auth,
                 inventory,
-                policy,
+                wallet,
+                feeProvider,
                 new InMemoryDistributedListingLock(),
                 bus.PublishEndpoint,
                 bus.SendEndpointProvider,
@@ -61,7 +63,7 @@ public sealed class ListingRecoveryTests
             var first = await service.CreateListingAsync(
                 sellerId,
                 "mk03-key-001",
-                new CreateListingRequest(itemId, 1, 1000),
+                new CreateListingRequest(itemId, 1, ListingType.FixedPrice, UnitPrice: 1000),
                 CancellationToken.None
             );
 
@@ -72,7 +74,7 @@ public sealed class ListingRecoveryTests
             var replay = await service.CreateListingAsync(
                 sellerId,
                 "mk03-key-001",
-                new CreateListingRequest(itemId, 1, 1000),
+                new CreateListingRequest(itemId, 1, ListingType.FixedPrice, UnitPrice: 1000),
                 CancellationToken.None
             );
 
@@ -135,18 +137,21 @@ public sealed class ListingRecoveryTests
             {
                 ListingId = listingId,
                 SellerId = sellerId,
+                GameId = GameId,
+                GameCode = "CHRONO_BLADE",
+                GameName = "Chrono Blade",
                 ItemId = itemId,
                 TemplateId = Guid.NewGuid(),
+                ExternalItemCode = "CB_SHIELD_01",
                 ItemName = "Iron Shield",
-                Category = "Armor",
-                Rarity = "Common",
+                ItemMetadataJson = "[]",
                 Quantity = 1,
+                ListingType = ListingType.FixedPrice,
                 UnitPrice = 500,
                 GrossGem = 500,
                 FeeGem = 25,
                 SellerNetGem = 475,
                 FeeBasisPoints = 500,
-                PolicyVersion = 1,
                 Status = ListingStatus.PendingLock,
                 Version = 1,
                 CreatedAt = old,
@@ -212,18 +217,21 @@ public sealed class ListingRecoveryTests
             {
                 ListingId = listingId,
                 SellerId = sellerId,
+                GameId = GameId,
+                GameCode = "CHRONO_BLADE",
+                GameName = "Chrono Blade",
                 ItemId = itemId,
                 TemplateId = templateId,
+                ExternalItemCode = "CB_LONGSWORD_01",
                 ItemName = "Dragon Blade",
-                Category = "Weapon",
-                Rarity = "Legendary",
+                ItemMetadataJson = "[]",
                 Quantity = 1,
+                ListingType = ListingType.FixedPrice,
                 UnitPrice = 1000,
                 GrossGem = 1000,
                 FeeGem = 50,
                 SellerNetGem = 950,
                 FeeBasisPoints = 500,
-                PolicyVersion = 1,
                 Status = ListingStatus.Processing,
                 Version = 2,
                 CreatedAt = old,
@@ -234,6 +242,7 @@ public sealed class ListingRecoveryTests
             {
                 TradeId = tradeId,
                 ListingId = listingId,
+                GameId = GameId,
                 BuyerId = buyerId,
                 SellerId = sellerId,
                 ItemId = itemId,
@@ -255,6 +264,7 @@ public sealed class ListingRecoveryTests
                 CorrelationId = tradeId,
                 TradeId = tradeId,
                 ListingId = listingId,
+                GameId = GameId,
                 BuyerId = buyerId,
                 SellerId = sellerId,
                 ItemId = itemId,
@@ -278,8 +288,9 @@ public sealed class ListingRecoveryTests
         wallet.GetTradeTraceAsync(tradeId, Arg.Any<CancellationToken>())
             .Returns(new WalletTradeTraceDto(
                 tradeId,
-                new FundHoldDto(tradeId, buyerId, 1000, "Settled", old),
+                new FundHoldDto(Guid.NewGuid(), tradeId, listingId, null, "Purchase", buyerId, 1000, "Settled", old),
                 "Settled",
+                null,
                 []
             ));
 
@@ -332,18 +343,21 @@ public sealed class ListingRecoveryTests
             {
                 ListingId = listingId,
                 SellerId = sellerId,
+                GameId = GameId,
+                GameCode = "CHRONO_BLADE",
+                GameName = "Chrono Blade",
                 ItemId = itemId,
                 TemplateId = templateId,
+                ExternalItemCode = "CB_LONGSWORD_01",
                 ItemName = "Dragon Blade",
-                Category = "Weapon",
-                Rarity = "Legendary",
+                ItemMetadataJson = "[]",
                 Quantity = 1,
+                ListingType = ListingType.FixedPrice,
                 UnitPrice = 1000,
                 GrossGem = 1000,
                 FeeGem = 50,
                 SellerNetGem = 950,
                 FeeBasisPoints = 500,
-                PolicyVersion = 1,
                 Status = ListingStatus.Processing,
                 Version = 2,
                 CreatedAt = old,
@@ -354,6 +368,7 @@ public sealed class ListingRecoveryTests
             {
                 TradeId = tradeId,
                 ListingId = listingId,
+                GameId = GameId,
                 BuyerId = buyerId,
                 SellerId = sellerId,
                 ItemId = itemId,
@@ -375,6 +390,7 @@ public sealed class ListingRecoveryTests
                 CorrelationId = tradeId,
                 TradeId = tradeId,
                 ListingId = listingId,
+                GameId = GameId,
                 BuyerId = buyerId,
                 SellerId = sellerId,
                 ItemId = itemId,

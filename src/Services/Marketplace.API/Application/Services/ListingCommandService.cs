@@ -115,8 +115,8 @@ public sealed class ListingCommandService : IListingCommandService
             if (existingIdemp.ResourceId.HasValue)
             {
                 var existingListing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == existingIdemp.ResourceId.Value, ct);
-                if (existingListing is not null && existingListing.Status != ListingStatus.PendingLock)
-                    return new CreateListingOutcome(200, ToDto(existingListing));
+                if (existingListing is not null)
+                    return new CreateListingOutcome(existingListing.Status == ListingStatus.PendingLock ? 202 : 200, ToDto(existingListing));
             }
         }
 
@@ -260,7 +260,7 @@ public sealed class ListingCommandService : IListingCommandService
             throw new MarketplaceApiException(statusCode, errorCode, errorDetail);
         }
 
-        throw new MarketplaceApiException(503, MarketplaceErrorCodes.DependencyUnavailable, "Inventory lock status is pending reconciliation.");
+        return new CreateListingOutcome(202, ToDto(listing));
     }
 
     public async Task<CancelListingResultDto> CancelListingAsync(Guid sellerId, Guid listingId, CancellationToken ct)
@@ -271,7 +271,7 @@ public sealed class ListingCommandService : IListingCommandService
         if (lease is null)
             throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently being modified.");
 
-        var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
+        var listing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
         if (listing is null)
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
         if (listing.SellerId != sellerId)
@@ -293,8 +293,22 @@ public sealed class ListingCommandService : IListingCommandService
             throw new MarketplaceApiException(409, MarketplaceErrorCodes.AuctionHasBids, "Auction listings cannot be cancelled after receiving bids.");
 
         var now = DateTimeOffset.UtcNow;
+        var expectedVersion = listing.Version;
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+
+        var updated = await _db.Listings
+            .Where(x => x.ListingId == listingId && x.Status == ListingStatus.Active && x.Version == expectedVersion)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Status, ListingStatus.Cancelled)
+                .SetProperty(x => x.Version, expectedVersion + 1)
+                .SetProperty(x => x.UpdatedAt, now), ct);
+
+        if (updated == 0)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingNotActive, "Only active listings can be cancelled.");
+
         listing.Status = ListingStatus.Cancelled;
-        listing.Version++;
+        listing.Version = expectedVersion + 1;
         listing.UpdatedAt = now;
 
         await _publishEndpoint.Publish(
@@ -309,6 +323,7 @@ public sealed class ListingCommandService : IListingCommandService
         );
 
         await _db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return new CancelListingResultDto(listing.ListingId, nameof(ListingStatus.Cancelled), "PendingUnlock");
     }

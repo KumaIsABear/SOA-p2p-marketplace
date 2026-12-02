@@ -1,4 +1,3 @@
-using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
 using Marketplace.API.Domain.Entities;
 using Marketplace.API.Domain.Services;
@@ -48,19 +47,27 @@ public sealed class CatalogProjectionTests
     }
 
     [Fact]
-    public void UT05_ProjectionGuard_CancelledTombstone_PreventsResurrection()
+    public void UT05_ProjectionGuard_CancelledAndExpiredTombstones_PreventResurrection()
     {
-        var listingId = Guid.NewGuid();
-
-        var created = CatalogProjectionGuard.Apply(null, CreateSnapshot(listingId, 1, ListingStatus.Active));
-        var cancelled = CatalogProjectionGuard.Apply(created.State, CreateSnapshot(listingId, 2, ListingStatus.Cancelled));
-        var resurrect = CatalogProjectionGuard.Apply(cancelled.State, CreateSnapshot(listingId, 3, ListingStatus.Active));
+        var cancelledId = Guid.NewGuid();
+        var created = CatalogProjectionGuard.Apply(null, CreateSnapshot(cancelledId, 1, ListingStatus.Active));
+        var cancelled = CatalogProjectionGuard.Apply(created.State, CreateSnapshot(cancelledId, 2, ListingStatus.Cancelled));
+        var resurrectCancelled = CatalogProjectionGuard.Apply(cancelled.State, CreateSnapshot(cancelledId, 3, ListingStatus.Active));
 
         Assert.True(cancelled.Applied);
         Assert.Equal(ListingStatus.Cancelled, cancelled.State.Status);
-        Assert.False(resurrect.Applied);
-        Assert.Equal(2, resurrect.State.Version);
-        Assert.Equal(ListingStatus.Cancelled, resurrect.State.Status);
+        Assert.False(resurrectCancelled.Applied);
+        Assert.Equal(2, resurrectCancelled.State.Version);
+
+        var expiredId = Guid.NewGuid();
+        var auctionActive = CatalogProjectionGuard.Apply(null, CreateSnapshot(expiredId, 1, ListingStatus.Active));
+        var expired = CatalogProjectionGuard.Apply(auctionActive.State, CreateSnapshot(expiredId, 2, ListingStatus.Expired));
+        var resurrectExpired = CatalogProjectionGuard.Apply(expired.State, CreateSnapshot(expiredId, 3, ListingStatus.Active));
+
+        Assert.True(expired.Applied);
+        Assert.Equal(ListingStatus.Expired, expired.State.Status);
+        Assert.False(resurrectExpired.Applied);
+        Assert.Equal(2, resurrectExpired.State.Version);
     }
 
     [Fact]
@@ -110,6 +117,7 @@ public sealed class CatalogProjectionTests
             OccurredAt: now,
             Listing: v3Sold,
             TradeId: Guid.NewGuid(),
+            GameId: v3Sold.GameId,
             BuyerId: Guid.NewGuid(),
             SellerId: v3Sold.SellerId,
             TemplateId: v3Sold.TemplateId,
@@ -132,18 +140,21 @@ public sealed class CatalogProjectionTests
         {
             ListingId = listingId,
             SellerId = Guid.NewGuid(),
+            GameId = Guid.Parse("20000000-0000-4000-8000-000000000001"),
+            GameCode = "CHRONO_BLADE",
+            GameName = "Chrono Blade",
             ItemId = Guid.NewGuid(),
             TemplateId = Guid.NewGuid(),
+            ExternalItemCode = "CB_LONGSWORD_01",
             ItemName = "Dragon Blade",
-            Category = "Weapon",
-            Rarity = "Legendary",
+            ItemMetadataJson = "[]",
             Quantity = 1,
+            ListingType = ListingType.FixedPrice,
             UnitPrice = 1000,
             GrossGem = 1000,
             FeeGem = 50,
             SellerNetGem = 950,
             FeeBasisPoints = 500,
-            PolicyVersion = 1,
             Status = status,
             Version = version,
             CreatedAt = DateTimeOffset.UtcNow,
