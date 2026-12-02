@@ -26,7 +26,9 @@ public sealed class WalletSagaHoldReleaseTests {
                 Version = 1L
             });
             seedDb.FundHolds.Add(new FundHold {
+                HoldId = existingOtherTradeId,
                 TradeId = existingOtherTradeId,
+                Purpose = FundHoldPurpose.DirectTrade,
                 BuyerId = buyerId,
                 Amount = 200L,
                 Status = FundHoldStatus.Held,
@@ -157,7 +159,9 @@ public sealed class WalletSagaHoldReleaseTests {
                 Version = 2L
             });
             seedDb.FundHolds.Add(new FundHold {
+                HoldId = tradeId,
                 TradeId = tradeId,
+                Purpose = FundHoldPurpose.DirectTrade,
                 BuyerId = buyerId,
                 Amount = 1000L,
                 Status = FundHoldStatus.Settled,

@@ -582,16 +582,20 @@ public sealed class WalletSagaService : IWalletSagaService
             }
             else
             {
-                var ledgerIds = await _dbContext.WalletTransactions
+                var rawLedgerEntries = await _dbContext.WalletTransactions
                     .AsNoTracking()
                     .Where(t => t.TradeId == command.TradeId
                         && (t.Type == WalletTransactionType.SettlementDebit
                             || t.Type == WalletTransactionType.SettlementCredit
                             || t.Type == WalletTransactionType.TaxBurn))
+                    .Select(t => new { t.EntryId, t.CreatedAt })
+                    .ToListAsync(cancellationToken);
+
+                var ledgerIds = rawLedgerEntries
                     .OrderBy(t => t.CreatedAt)
                     .ThenBy(t => t.EntryId)
                     .Select(t => t.EntryId)
-                    .ToListAsync(cancellationToken);
+                    .ToList();
 
                 replayReceipt = _receiptSigner.CreateSignedReceipt(
                     command.TradeId,

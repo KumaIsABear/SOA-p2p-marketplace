@@ -192,9 +192,7 @@ public sealed class WalletQueryService : IWalletQueryService
             ? entriesQuery.Where(t => t.TradeId == tradeId || t.BidId == linkedBidId.Value)
             : entriesQuery.Where(t => t.TradeId == tradeId);
 
-        var entries = await entriesQuery
-            .OrderBy(t => t.CreatedAt)
-            .ThenBy(t => t.EntryId)
+        var rawEntries = await entriesQuery
             .Select(t => new WalletTransactionDto(
                 t.EntryId,
                 t.UserId,
@@ -206,6 +204,11 @@ public sealed class WalletQueryService : IWalletQueryService
                 t.Type,
                 t.CreatedAt.ToUniversalTime()))
             .ToListAsync(cancellationToken);
+
+        var entries = rawEntries
+            .OrderBy(t => t.CreatedAt)
+            .ThenBy(t => t.EntryId)
+            .ToList();
 
         var holdDto = holdEntity is null
             ? null

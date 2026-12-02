@@ -35,7 +35,9 @@ public sealed class WalletSagaSettlementTests {
             );
             seedDb.FundHolds.AddRange(
                 new FundHold {
+                    HoldId = otherTradeId,
                     TradeId = otherTradeId,
+                    Purpose = FundHoldPurpose.DirectTrade,
                     BuyerId = buyerId,
                     Amount = 200L,
                     Status = FundHoldStatus.Held,
@@ -43,7 +45,9 @@ public sealed class WalletSagaSettlementTests {
                     UpdatedAt = now
                 },
                 new FundHold {
+                    HoldId = tradeId,
                     TradeId = tradeId,
+                    Purpose = FundHoldPurpose.DirectTrade,
                     BuyerId = buyerId,
                     Amount = 1000L,
                     Status = FundHoldStatus.Held,
@@ -68,6 +72,9 @@ public sealed class WalletSagaSettlementTests {
             Assert.Equal(50L, result.FeeGem);
             Assert.Equal(950L, result.SellerNetGem);
             Assert.Null(result.FailureCode);
+            Assert.NotNull(result.Receipt);
+            Assert.Equal(3, result.Receipt!.LedgerEntryIds.Count);
+            Assert.False(string.IsNullOrWhiteSpace(result.Receipt.Signature));
         }
 
         await using (var verifyDb = fixture.CreateDbContext()) {
@@ -132,7 +139,9 @@ public sealed class WalletSagaSettlementTests {
                 Version = 1L
             });
             seedDb.FundHolds.Add(new FundHold {
+                HoldId = tradeId,
                 TradeId = tradeId,
+                Purpose = FundHoldPurpose.DirectTrade,
                 BuyerId = buyerId,
                 Amount = 1000L,
                 Status = FundHoldStatus.Held,
@@ -176,7 +185,9 @@ public sealed class WalletSagaSettlementTests {
                 Version = 2L
             });
             seedDb.FundHolds.Add(new FundHold {
+                HoldId = tradeId,
                 TradeId = tradeId,
+                Purpose = FundHoldPurpose.DirectTrade,
                 BuyerId = buyerId,
                 Amount = 1000L,
                 Status = FundHoldStatus.Released,
