@@ -44,6 +44,7 @@ public static class GatewayRouteRegistry {
             CreateAnonymousRoute("wal-06-zalopay-callback", WalletCluster, "POST", "/api/v1/wallet/zalopay/callback"),
 
             CreateProtectedRoute("inv-01-items", InventoryCluster, "GET", "/api/v1/inventory/items", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("inv-02-games", InventoryCluster, "GET", "/api/v1/inventory/games", GatewayPolicies.AnyAuthenticated, "Player,PlatformAdmin,CS"),
 
             CreateProtectedRoute("mkt-01-create-listing", MarketplaceCluster, "POST", "/api/v1/marketplace/listings", GatewayPolicies.PlayerOnly, "Player", requireCanTrade: true),
             CreateProtectedRoute("mkt-02-cancel-listing", MarketplaceCluster, "DELETE", "/api/v1/marketplace/listings/{listingId}", GatewayPolicies.PlayerOnly, "Player"),
@@ -53,15 +54,26 @@ public static class GatewayRouteRegistry {
             CreateProtectedRoute("mkt-06-my-listings", MarketplaceCluster, "GET", "/api/v1/marketplace/my-listings", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("mkt-07-history", MarketplaceCluster, "GET", "/api/v1/marketplace/history", GatewayPolicies.PlayerOnly, "Player"),
             CreateProtectedRoute("mkt-08-get-trade", MarketplaceCluster, "GET", "/api/v1/marketplace/trades/{tradeId}", GatewayPolicies.PlayerOnly, "Player"),
-            CreateProtectedRoute("mkt-09-price-policy", MarketplaceCluster, "GET", "/api/v1/marketplace/price-policies/{templateId}", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("mkt-09-place-bid", MarketplaceCluster, "POST", "/api/v1/marketplace/listings/{listingId}/bids", GatewayPolicies.PlayerOnly, "Player", requireCanTrade: true, rateLimiterPolicy: GatewayPolicies.PurchaseRateLimit),
+            CreateProtectedRoute("mkt-10-list-bids", MarketplaceCluster, "GET", "/api/v1/marketplace/listings/{listingId}/bids", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("mkt-11-confirm-trade", MarketplaceCluster, "POST", "/api/v1/marketplace/trades/{tradeId}/confirm", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("mkt-12-dispute-trade", MarketplaceCluster, "POST", "/api/v1/marketplace/trades/{tradeId}/dispute", GatewayPolicies.PlayerOnly, "Player"),
+            CreateProtectedRoute("mkt-13-trade-receipt", MarketplaceCluster, "GET", "/api/v1/marketplace/trades/{tradeId}/receipt", GatewayPolicies.AnyAuthenticated, "Player,PlatformAdmin,CS"),
+            CreateProtectedRoute("mkt-14-verify-trade-receipt", MarketplaceCluster, "POST", "/api/v1/marketplace/trades/{tradeId}/receipt/verify", GatewayPolicies.AnyAuthenticated, "Player,PlatformAdmin,CS"),
 
             CreateProtectedRoute("adm-01-analytics", AdminCluster, "GET", "/api/v1/admin/analytics", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
             CreateProtectedRoute("adm-02-analytics-history", AdminCluster, "GET", "/api/v1/admin/analytics/history", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
-            CreateProtectedRoute("adm-03-price-policies-list", AdminCluster, "GET", "/api/v1/admin/price-policies", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
-            CreateProtectedRoute("adm-04-price-policies-upsert", AdminCluster, "PUT", "/api/v1/admin/price-policies/{templateId}", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
-            CreateProtectedRoute("adm-05-trade-trace", AdminCluster, "GET", "/api/v1/admin/trades/{tradeId}/trace", GatewayPolicies.CsOnly, "CS"),
-            CreateProtectedRoute("adm-06-trades-search", AdminCluster, "GET", "/api/v1/admin/trades", GatewayPolicies.CsOnly, "CS"),
-            CreateProtectedRoute("adm-07-moderate-user", AdminCluster, "PATCH", "/api/v1/admin/users/{userId}/status", GatewayPolicies.CsOnly, "CS")
+            CreateProtectedRoute("adm-03-games-list", AdminCluster, "GET", "/api/v1/admin/games", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-04-games-create", AdminCluster, "POST", "/api/v1/admin/games", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-05-games-update-put", AdminCluster, "PUT", "/api/v1/admin/games/{gameId}", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-06-games-update-patch", AdminCluster, "PATCH", "/api/v1/admin/games/{gameId}", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-07-economy-fee-get", AdminCluster, "GET", "/api/v1/admin/economy/fee", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-08-economy-fee-put", AdminCluster, "PUT", "/api/v1/admin/economy/fee", GatewayPolicies.PlatformAdminOnly, "PlatformAdmin"),
+            CreateProtectedRoute("adm-09-trade-trace", AdminCluster, "GET", "/api/v1/admin/trades/{tradeId}/trace", GatewayPolicies.CsOnly, "CS"),
+            CreateProtectedRoute("adm-10-trades-search", AdminCluster, "GET", "/api/v1/admin/trades", GatewayPolicies.CsOnly, "CS"),
+            CreateProtectedRoute("adm-11-moderate-user", AdminCluster, "PATCH", "/api/v1/admin/users/{userId}/status", GatewayPolicies.CsOnly, "CS"),
+            CreateProtectedRoute("adm-12-disputes-list", AdminCluster, "GET", "/api/v1/admin/disputes", GatewayPolicies.CsOnly, "CS"),
+            CreateProtectedRoute("adm-13-disputes-resolve", AdminCluster, "POST", "/api/v1/admin/disputes/{tradeId}/resolve", GatewayPolicies.CsOnly, "CS")
         ];
     }
 
