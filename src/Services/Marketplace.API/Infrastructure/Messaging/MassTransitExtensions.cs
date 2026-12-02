@@ -78,6 +78,7 @@ public static class MassTransitExtensions
     private static void MapCommandEndpoints()
     {
         EndpointConvention.Map<HoldBuyerFundsCommand>(QueueNames.WalletCommandsUri);
+        EndpointConvention.Map<ReleaseBidHoldCommand>(QueueNames.WalletCommandsUri);
         EndpointConvention.Map<SettleTradeCommand>(QueueNames.WalletCommandsUri);
         EndpointConvention.Map<RefundBuyerFundsCommand>(QueueNames.WalletCommandsUri);
 

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Marketplace.API.Application.Common;
@@ -74,7 +74,7 @@ builder.Services.AddHttpClient<IInventoryClient, InventoryClient>((sp, client) =
     client.Timeout = TimeSpan.FromSeconds(opts.TimeoutSeconds);
 }).AddHttpMessageHandler<InternalServiceHeaderHandler>();
 
-builder.Services.AddHttpClient<IPricePolicyProvider, RedisAndAdminPricePolicyProvider>((sp, client) =>
+builder.Services.AddHttpClient<IPlatformFeeProvider, RedisAndAdminPlatformFeeProvider>((sp, client) =>
 {
     var opts = sp.GetRequiredService<IOptions<InternalServicesOptions>>().Value;
     client.BaseAddress = new Uri(opts.AdminBaseUrl);
@@ -96,6 +96,8 @@ builder.Services.AddScoped<ITradeQueryService, TradeQueryService>();
 builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IInternalMarketplaceService, InternalMarketplaceService>();
 builder.Services.AddScoped<IListingRecoveryService, ListingRecoveryService>();
+builder.Services.AddScoped<IAuctionClosingService, AuctionClosingService>();
+builder.Services.AddHostedService<AuctionClosingWorker>();
 builder.Services.AddHostedService<ListingRecoveryWorker>();
 
 builder.Services.AddMarketplaceMessaging(builder.Configuration);

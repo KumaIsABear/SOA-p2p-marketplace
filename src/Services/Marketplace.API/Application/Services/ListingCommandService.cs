@@ -5,6 +5,7 @@ using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
 using Marketplace.API.Application.Options;
 using Marketplace.API.Domain.Entities;
+using Marketplace.API.Domain.Enums;
 using Marketplace.API.Domain.Services;
 using Marketplace.API.Infrastructure.Persistence;
 using Marketplace.Contracts.V1;
@@ -16,13 +17,14 @@ namespace Marketplace.API.Application.Services;
 
 public sealed class ListingCommandService : IListingCommandService
 {
-    private const string CreateListingOperation = "MKT-01";
-    private const string CreateListingScope = "listings";
+    private const string CreateListingOperation = "CreateListing";
+    private const string PlaceBidOperation = "PlaceBid";
 
     private readonly MarketplaceDbContext _db;
     private readonly IAuthStatusClient _authClient;
     private readonly IInventoryClient _inventoryClient;
-    private readonly IPricePolicyProvider _pricePolicyProvider;
+    private readonly IWalletClient _walletClient;
+    private readonly IPlatformFeeProvider _feeProvider;
     private readonly IDistributedListingLock _listingLock;
     private readonly IPublishEndpoint _publishEndpoint;
     private readonly ISendEndpointProvider _sendEndpointProvider;
@@ -33,7 +35,8 @@ public sealed class ListingCommandService : IListingCommandService
         MarketplaceDbContext db,
         IAuthStatusClient authClient,
         IInventoryClient inventoryClient,
-        IPricePolicyProvider pricePolicyProvider,
+        IWalletClient walletClient,
+        IPlatformFeeProvider feeProvider,
         IDistributedListingLock listingLock,
         IPublishEndpoint publishEndpoint,
         ISendEndpointProvider sendEndpointProvider,
@@ -43,7 +46,8 @@ public sealed class ListingCommandService : IListingCommandService
         _db = db;
         _authClient = authClient;
         _inventoryClient = inventoryClient;
-        _pricePolicyProvider = pricePolicyProvider;
+        _walletClient = walletClient;
+        _feeProvider = feeProvider;
         _listingLock = listingLock;
         _publishEndpoint = publishEndpoint;
         _sendEndpointProvider = sendEndpointProvider;
@@ -57,325 +61,295 @@ public sealed class ListingCommandService : IListingCommandService
         CreateListingRequest request,
         CancellationToken ct)
     {
-        ValidateCreateRequest(idempotencyKey, request);
-        await EnsureAccountAllowedAsync(sellerId, requireTradePermission: true, ct);
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            errors.Add("Idempotency-Key header is required.");
+        if (request.ItemId == Guid.Empty)
+            errors.Add("itemId is required.");
+        if (request.Quantity <= 0)
+            errors.Add("quantity must be at least 1.");
 
-        var fingerprint = ComputeFingerprint(request);
-
-        var existingRecord = await FindIdempotencyRecordAsync(sellerId, idempotencyKey, ct);
-        if (existingRecord is not null)
+        if (request.ListingType == ListingType.FixedPrice)
         {
-            return await ReplayCreateListingAsync(existingRecord, fingerprint, ct);
+            if (request.UnitPrice < 1)
+                errors.Add("unitPrice must be at least 1 Gem for FixedPrice listings.");
+        }
+        else if (request.ListingType == ListingType.Auction)
+        {
+            if (request.StartingPrice < 1)
+                errors.Add("startingPrice must be at least 1 Gem for Auction listings.");
+            if (request.MinBidIncrement < 1)
+                errors.Add("minBidIncrement must be at least 1 Gem.");
+            if (request.DurationSeconds is < 15 or > 604_800)
+                errors.Add("durationSeconds must be between 15 and 604800 seconds.");
+        }
+        else
+        {
+            errors.Add("listingType must be FixedPrice or Auction.");
+        }
+
+        if (errors.Count > 0)
+            throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "Request validation failed.", errors.ToArray());
+
+        await EnsureCanTradeAsync(sellerId, ct);
+
+        var trimmedKey = idempotencyKey.Trim();
+        var fingerprint = ComputeHash($"{request.ItemId:D}|{request.Quantity}|{request.ListingType}|{request.UnitPrice}|{request.StartingPrice}|{request.MinBidIncrement}|{request.DurationSeconds}");
+
+        var existingIdemp = await _db.HttpIdempotencyRecords
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x =>
+                x.ActorId == sellerId &&
+                x.Operation == CreateListingOperation &&
+                x.ResourceScope == "listings" &&
+                x.IdempotencyKey == trimmedKey, ct);
+
+        if (existingIdemp is not null)
+        {
+            if (!string.Equals(existingIdemp.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+                throw new MarketplaceApiException(409, MarketplaceErrorCodes.IdempotencyConflict, "Idempotency-Key was already used with a different payload.");
+
+            if (existingIdemp.ResponseStatusCode is >= 400 and < 500)
+                throw new MarketplaceApiException(existingIdemp.ResponseStatusCode, existingIdemp.ErrorCode ?? MarketplaceErrorCodes.ItemLocked, existingIdemp.ErrorDetail ?? "Listing creation previously failed.");
+
+            if (existingIdemp.ResourceId.HasValue)
+            {
+                var existingListing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == existingIdemp.ResourceId.Value, ct);
+                if (existingListing is not null && existingListing.Status != ListingStatus.PendingLock)
+                    return new CreateListingOutcome(200, ToDto(existingListing));
+            }
         }
 
         var item = await _inventoryClient.GetItemAsync(request.ItemId, ct);
         if (item is null)
-            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ItemNotFound, "Item was not found.");
-
+            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ItemNotFound, "Inventory item was not found.");
         if (item.OwnerId != sellerId)
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ItemNotOwned, "Item is not owned by the seller.");
-
+            throw new MarketplaceApiException(403, MarketplaceErrorCodes.ItemNotOwned, "You do not own this inventory item.");
         if (!item.Tradable)
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ItemNotTradable, "Item is not tradable.");
-
-        if (!string.Equals(item.Status, "Available", StringComparison.Ordinal))
+            throw new MarketplaceApiException(422, MarketplaceErrorCodes.ItemNotTradable, "This item is not tradable.");
+        if (item.Quantity != request.Quantity)
+            throw new MarketplaceApiException(422, MarketplaceErrorCodes.QuantityMismatch, $"Listing quantity must match item quantity ({item.Quantity}).");
+        if (!string.Equals(item.Status, "Available", StringComparison.OrdinalIgnoreCase))
             throw new MarketplaceApiException(409, MarketplaceErrorCodes.ItemLocked, "Item is not available for listing.");
 
-        if (item.Quantity != request.Quantity)
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.QuantityMismatch, "Listing must include the entire item stack.");
-
-        var policy = await _pricePolicyProvider.GetRequiredPolicyAsync(item.TemplateId, ct);
-        if (!PriceCalculator.IsWithinBounds(request.UnitPrice, policy.MinUnitPrice, policy.MaxUnitPrice))
-        {
-            throw new MarketplaceApiException(
-                422,
-                MarketplaceErrorCodes.PriceOutOfBounds,
-                $"Unit price must be between {policy.MinUnitPrice} and {policy.MaxUnitPrice} Gem."
-            );
-        }
-
-        TradeAmounts amounts;
-        try
-        {
-            amounts = PriceCalculator.ComputeTradeAmounts(request.UnitPrice, request.Quantity, _economyOptions.FeeBasisPoints);
-        }
-        catch (OverflowException)
-        {
-            throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "Listing total exceeds supported Gem range.");
-        }
-
+        var feeBasisPoints = await _feeProvider.GetFeeBasisPointsAsync(ct);
         var now = DateTimeOffset.UtcNow;
+
+        long unitPrice;
+        TradeAmounts amounts;
+        long startingPrice = 0;
+        long minBidIncrement = 0;
+        DateTimeOffset? endsAt = null;
+
+        if (request.ListingType == ListingType.FixedPrice)
+        {
+            unitPrice = request.UnitPrice;
+            amounts = PriceCalculator.ComputeTradeAmounts(request.UnitPrice, request.Quantity, feeBasisPoints);
+        }
+        else
+        {
+            startingPrice = request.StartingPrice;
+            minBidIncrement = request.MinBidIncrement;
+            endsAt = now.AddSeconds(request.DurationSeconds);
+            unitPrice = Math.Max(1, startingPrice / request.Quantity);
+            amounts = PriceCalculator.ComputeTradeAmountsFromGross(startingPrice, feeBasisPoints);
+        }
+
+        var listingId = Guid.NewGuid();
         var listing = new Listing
         {
-            ListingId = Guid.NewGuid(),
+            ListingId = listingId,
             SellerId = sellerId,
+            GameId = item.GameId,
+            GameCode = item.GameCode,
+            GameName = item.GameName,
             ItemId = item.ItemId,
             TemplateId = item.TemplateId,
+            ExternalItemCode = item.ExternalItemCode,
             ItemName = item.Name,
-            Category = item.Category,
-            Rarity = item.Rarity,
+            ItemMetadataJson = string.IsNullOrWhiteSpace(item.ItemMetadataJson) ? "[]" : item.ItemMetadataJson,
             Quantity = request.Quantity,
-            UnitPrice = request.UnitPrice,
+            ListingType = request.ListingType,
+            UnitPrice = unitPrice,
             GrossGem = amounts.GrossGem,
             FeeGem = amounts.FeeGem,
             SellerNetGem = amounts.SellerNetGem,
-            FeeBasisPoints = _economyOptions.FeeBasisPoints,
-            PolicyVersion = policy.Version,
+            FeeBasisPoints = feeBasisPoints,
+            StartingPrice = startingPrice,
+            MinBidIncrement = minBidIncrement,
+            CurrentHighestBid = null,
+            HighestBidderId = null,
+            WinningBidId = null,
+            BidCount = 0,
+            EndsAt = endsAt,
             Status = ListingStatus.PendingLock,
             Version = 1,
             CreatedAt = now,
             UpdatedAt = now
         };
 
-        var idemRecord = new HttpIdempotencyRecord
+        var idempRecord = new HttpIdempotencyRecord
         {
             RecordId = Guid.NewGuid(),
             ActorId = sellerId,
             Operation = CreateListingOperation,
-            ResourceScope = CreateListingScope,
-            IdempotencyKey = idempotencyKey,
+            ResourceScope = "listings",
+            IdempotencyKey = trimmedKey,
             RequestFingerprint = fingerprint,
-            ResourceId = listing.ListingId,
-            ResponseStatusCode = StatusCodes.Status202Accepted,
+            ResourceId = listingId,
+            ResponseStatusCode = 202,
             CreatedAt = now,
             UpdatedAt = now
         };
 
-        try
-        {
-            _db.Listings.Add(listing);
-            _db.HttpIdempotencyRecords.Add(idemRecord);
-            await _db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException)
-        {
-            _db.ChangeTracker.Clear();
-            var raced = await FindIdempotencyRecordAsync(sellerId, idempotencyKey, ct);
-            if (raced is not null)
-                return await ReplayCreateListingAsync(raced, fingerprint, ct);
-            throw;
-        }
+        _db.Listings.Add(listing);
+        _db.HttpIdempotencyRecords.Add(idempRecord);
+        await _db.SaveChangesAsync(ct);
 
         var lockResult = await _inventoryClient.LockItemAsync(
-            new LockItemRequestDto(listing.ListingId, listing.ItemId, sellerId, listing.Quantity, listing.TemplateId),
+            new LockItemRequestDto(listingId, item.ItemId, sellerId, request.Quantity, item.TemplateId),
             ct
         );
 
-        if (lockResult.Outcome == LockCallOutcomeType.UnknownFailure)
+        if (lockResult.Outcome == LockCallOutcomeType.Succeeded && lockResult.Data is not null)
         {
-            return new CreateListingOutcome(StatusCodes.Status202Accepted, ToDto(listing));
-        }
+            var lockedAt = DateTimeOffset.UtcNow;
+            listing.Status = ListingStatus.Active;
+            listing.Version++;
+            listing.UpdatedAt = lockedAt;
 
-        if (lockResult.Outcome == LockCallOutcomeType.BusinessRejected)
-        {
-            var statusCode = lockResult.StatusCode ?? StatusCodes.Status409Conflict;
-            var errorCode = lockResult.ErrorCode ?? MarketplaceErrorCodes.ItemLocked;
-            var errorDetail = lockResult.ErrorDetail ?? "Inventory rejected item lock.";
+            if (lockResult.Data.Item is not null)
+            {
+                listing.GameId = lockResult.Data.Item.GameId;
+                listing.GameCode = lockResult.Data.Item.GameCode;
+                listing.GameName = lockResult.Data.Item.GameName;
+                listing.ExternalItemCode = lockResult.Data.Item.ExternalItemCode;
+                listing.ItemName = lockResult.Data.Item.Name;
+                listing.ItemMetadataJson = string.IsNullOrWhiteSpace(lockResult.Data.Item.ItemMetadataJson) ? "[]" : lockResult.Data.Item.ItemMetadataJson;
+            }
 
-            await MarkListingCreateFailedAsync(listing.ListingId, idemRecord.RecordId, statusCode, errorCode, errorDetail, ct);
-            throw new MarketplaceApiException(statusCode, errorCode, errorDetail);
-        }
-
-        try
-        {
-            var lockedItem = lockResult.Data!.Item;
-            var activatedAt = DateTimeOffset.UtcNow;
-
-            await using var tx = await _db.Database.BeginTransactionAsync(ct);
-
-            var trackedListing = await _db.Listings.SingleAsync(x => x.ListingId == listing.ListingId, ct);
-            trackedListing.ItemName = lockedItem.Name;
-            trackedListing.Category = lockedItem.Category;
-            trackedListing.Rarity = lockedItem.Rarity;
-            trackedListing.Status = ListingStatus.Active;
-            trackedListing.Version += 1;
-            trackedListing.UpdatedAt = activatedAt;
-
-            var trackedIdem = await _db.HttpIdempotencyRecords.SingleAsync(x => x.RecordId == idemRecord.RecordId, ct);
-            trackedIdem.ResponseStatusCode = StatusCodes.Status201Created;
-            trackedIdem.UpdatedAt = activatedAt;
+            idempRecord.ResponseStatusCode = 201;
+            idempRecord.UpdatedAt = lockedAt;
 
             await _publishEndpoint.Publish(
-                new ListingCreatedEvent(
-                    CorrelationId: trackedListing.ListingId,
-                    OperationId: Guid.NewGuid(),
-                    OccurredAt: activatedAt,
-                    Listing: trackedListing.ToSnapshot()
-                ),
+                new ListingCreatedEvent(listingId, Guid.NewGuid(), lockedAt, listing.ToSnapshot()),
                 ct
             );
 
             await _db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-
-            return new CreateListingOutcome(StatusCodes.Status201Created, ToDto(trackedListing));
+            return new CreateListingOutcome(201, ToDto(listing));
         }
-        catch (Exception ex)
+
+        if (lockResult.Outcome == LockCallOutcomeType.BusinessRejected)
         {
-            _logger.LogError(ex, "Failed to activate listing {ListingId} after Inventory lock. Attempting compensation.", listing.ListingId);
-            _db.ChangeTracker.Clear();
+            var failedAt = DateTimeOffset.UtcNow;
+            listing.Status = ListingStatus.CreateFailed;
+            listing.Version++;
+            listing.UpdatedAt = failedAt;
 
-            var unlocked = await _inventoryClient.TryUnlockItemAsync(
-                listing.ListingId,
-                new UnlockItemRequestDto(listing.ItemId, sellerId),
-                CancellationToken.None
-            );
+            var statusCode = lockResult.StatusCode ?? 409;
+            var errorCode = lockResult.ErrorCode ?? MarketplaceErrorCodes.ItemLocked;
+            var errorDetail = lockResult.ErrorDetail ?? "Inventory rejected item lock.";
 
-            if (unlocked)
-            {
-                await MarkListingCreateFailedAsync(
-                    listing.ListingId,
-                    idemRecord.RecordId,
-                    StatusCodes.Status503ServiceUnavailable,
-                    MarketplaceErrorCodes.DependencyUnavailable,
-                    "Listing activation failed and item lock was compensated.",
-                    CancellationToken.None
-                );
-                throw new MarketplaceApiException(
-                    StatusCodes.Status503ServiceUnavailable,
-                    MarketplaceErrorCodes.DependencyUnavailable,
-                    "Listing could not be activated. Please retry with a new request."
-                );
-            }
+            idempRecord.ResponseStatusCode = statusCode;
+            idempRecord.ErrorCode = errorCode;
+            idempRecord.ErrorDetail = errorDetail;
+            idempRecord.UpdatedAt = failedAt;
 
-            return new CreateListingOutcome(StatusCodes.Status202Accepted, ToDto(listing));
+            await _db.SaveChangesAsync(ct);
+            throw new MarketplaceApiException(statusCode, errorCode, errorDetail);
         }
+
+        throw new MarketplaceApiException(503, MarketplaceErrorCodes.DependencyUnavailable, "Inventory lock status is pending reconciliation.");
     }
 
     public async Task<CancelListingResultDto> CancelListingAsync(Guid sellerId, Guid listingId, CancellationToken ct)
     {
-        await EnsureAccountAllowedAsync(sellerId, requireTradePermission: false, ct);
+        await EnsureNotBannedAsync(sellerId, ct);
 
-        var precheck = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
-        if (precheck is null || precheck.SellerId != sellerId)
+        await using var lease = await _listingLock.TryAcquireAsync(listingId, TimeSpan.FromSeconds(_economyOptions.ListingLockTtlSeconds), ct);
+        if (lease is null)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently being modified.");
+
+        var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
+        if (listing is null)
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
-
-        if (precheck.Status == ListingStatus.Cancelled)
-        {
-            return new CancelListingResultDto(
-                precheck.ListingId,
-                nameof(ListingStatus.Cancelled),
-                precheck.InventoryUnlockedAt.HasValue ? "Confirmed" : "Pending"
-            );
-        }
-
-        var lockTtl = TimeSpan.FromSeconds(_economyOptions.ListingLockTtlSeconds);
-        await using var distributedLock = await _listingLock.TryAcquireAsync(listingId, lockTtl, ct);
-        if (distributedLock is null)
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently being processed.");
-
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-
-        var listing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
-        if (listing is null || listing.SellerId != sellerId)
-            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
+        if (listing.SellerId != sellerId)
+            throw new MarketplaceApiException(403, MarketplaceErrorCodes.Forbidden, "Only the listing seller can cancel this listing.");
 
         if (listing.Status == ListingStatus.Cancelled)
         {
             return new CancelListingResultDto(
                 listing.ListingId,
                 nameof(ListingStatus.Cancelled),
-                listing.InventoryUnlockedAt.HasValue ? "Confirmed" : "Pending"
+                listing.InventoryUnlockedAt.HasValue ? "Unlocked" : "PendingUnlock"
             );
         }
-
-        if (listing.Status == ListingStatus.Processing)
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently in an active purchase.");
 
         if (listing.Status != ListingStatus.Active)
             throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingNotActive, "Only active listings can be cancelled.");
 
+        if (listing.ListingType == ListingType.Auction && listing.BidCount > 0)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.AuctionHasBids, "Auction listings cannot be cancelled after receiving bids.");
+
         var now = DateTimeOffset.UtcNow;
-        var nextVersion = listing.Version + 1;
-
-        var updatedRows = await _db.Listings
-            .Where(x => x.ListingId == listingId
-                && x.SellerId == sellerId
-                && x.Status == ListingStatus.Active
-                && x.Version == listing.Version)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(x => x.Status, ListingStatus.Cancelled)
-                .SetProperty(x => x.Version, nextVersion)
-                .SetProperty(x => x.UpdatedAt, now),
-                ct);
-
-        if (updatedRows == 0)
-        {
-            var latest = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
-            if (latest?.Status == ListingStatus.Processing)
-                throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently being processed.");
-
-            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingNotActive, "Listing is no longer active.");
-        }
-
         listing.Status = ListingStatus.Cancelled;
-        listing.Version = nextVersion;
+        listing.Version++;
         listing.UpdatedAt = now;
 
-        var operationId = Guid.NewGuid();
-        var inventoryQueue = await _sendEndpointProvider.GetSendEndpoint(QueueNames.InventoryCommandsUri);
-
-        await inventoryQueue.Send(
-            new UnlockItemCommand(
-                CorrelationId: listing.ListingId,
-                OperationId: operationId,
-                ListingId: listing.ListingId,
-                ItemId: listing.ItemId,
-                SellerId: listing.SellerId
-            ),
+        await _publishEndpoint.Publish(
+            new ListingCancelledEvent(listingId, Guid.NewGuid(), now, listing.ToSnapshot()),
             ct
         );
 
-        await _publishEndpoint.Publish(
-            new ListingCancelledEvent(
-                CorrelationId: listing.ListingId,
-                OperationId: operationId,
-                OccurredAt: now,
-                Listing: listing.ToSnapshot()
-            ),
+        var invEndpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.InventoryCommandsUri);
+        await invEndpoint.Send(
+            new UnlockItemCommand(listingId, Guid.NewGuid(), listing.ListingId, listing.ItemId, listing.SellerId),
             ct
         );
 
         await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
 
-        return new CancelListingResultDto(listing.ListingId, nameof(ListingStatus.Cancelled), "Pending");
+        return new CancelListingResultDto(listing.ListingId, nameof(ListingStatus.Cancelled), "PendingUnlock");
     }
 
     public async Task<ListingDto> GetListingAsync(Guid requesterId, Guid listingId, CancellationToken ct)
     {
-        await EnsureAccountAllowedAsync(requesterId, requireTradePermission: false, ct);
+        await EnsureNotBannedAsync(requesterId, ct);
 
         var listing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
         if (listing is null)
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
 
-        if (listing.SellerId != requesterId && listing.Status != ListingStatus.Active)
-            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
-
         return ToDto(listing);
     }
 
-    public async Task<ListingPageDto> GetMyListingsAsync(
-        Guid sellerId,
-        ListingStatus status,
-        int page,
-        int pageSize,
-        CancellationToken ct)
+    public async Task<ListingPageDto> GetMyListingsAsync(Guid sellerId, string? status, int page, int pageSize, CancellationToken ct)
     {
+        var errors = new List<string>();
+        ListingStatus? parsedStatus = null;
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (Enum.TryParse<ListingStatus>(status.Trim(), ignoreCase: true, out var st))
+                parsedStatus = st;
+            else
+                errors.Add($"Invalid listing status '{status}'.");
+        }
         if (page < 1)
-            throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "Page must be at least 1.");
+            errors.Add("page must be at least 1.");
         if (pageSize is < 1 or > 100)
-            throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "PageSize must be between 1 and 100.");
+            errors.Add("pageSize must be between 1 and 100.");
 
-        await EnsureAccountAllowedAsync(sellerId, requireTradePermission: false, ct);
+        if (errors.Count > 0)
+            throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "Request validation failed.", errors.ToArray());
 
-        var query = _db.Listings
-            .AsNoTracking()
-            .Where(x => x.SellerId == sellerId && x.Status == status);
+        await EnsureNotBannedAsync(sellerId, ct);
+
+        var query = _db.Listings.AsNoTracking().Where(x => x.SellerId == sellerId);
+        if (parsedStatus.HasValue)
+            query = query.Where(x => x.Status == parsedStatus.Value);
 
         var totalCount = await query.LongCountAsync(ct);
-
         var items = await query
             .OrderByDescending(x => x.CreatedAt)
             .ThenByDescending(x => x.ListingId)
@@ -387,133 +361,255 @@ public sealed class ListingCommandService : IListingCommandService
         return new ListingPageDto(items, page, pageSize, totalCount);
     }
 
-    private async Task EnsureAccountAllowedAsync(Guid userId, bool requireTradePermission, CancellationToken ct)
-    {
-        var access = await _authClient.GetAccessStatusAsync(userId, ct);
-
-        if (string.Equals(access.Status, "Banned", StringComparison.OrdinalIgnoreCase))
-            throw new MarketplaceApiException(403, MarketplaceErrorCodes.AccountBanned, "Account is banned.");
-
-        if (requireTradePermission && (!access.CanTrade || string.Equals(access.Status, "TradeRestricted", StringComparison.OrdinalIgnoreCase)))
-            throw new MarketplaceApiException(403, MarketplaceErrorCodes.TradeRestricted, "Account is restricted from trading.");
-    }
-
-    private async Task<HttpIdempotencyRecord?> FindIdempotencyRecordAsync(Guid sellerId, string idempotencyKey, CancellationToken ct)
-    {
-        return await _db.HttpIdempotencyRecords
-            .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.ActorId == sellerId
-                    && x.Operation == CreateListingOperation
-                    && x.ResourceScope == CreateListingScope
-                    && x.IdempotencyKey == idempotencyKey,
-                ct
-            );
-    }
-
-    private async Task<CreateListingOutcome> ReplayCreateListingAsync(
-        HttpIdempotencyRecord record,
-        string fingerprint,
-        CancellationToken ct)
-    {
-        if (!string.Equals(record.RequestFingerprint, fingerprint, StringComparison.Ordinal))
-        {
-            throw new MarketplaceApiException(
-                409,
-                MarketplaceErrorCodes.IdempotencyConflict,
-                "Idempotency-Key was already used with a different request payload."
-            );
-        }
-
-        if (record.ResourceId is null)
-            throw new MarketplaceApiException(record.ResponseStatusCode, record.ErrorCode ?? MarketplaceErrorCodes.InternalError, record.ErrorDetail ?? "Previous request failed.");
-
-        var listing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == record.ResourceId.Value, ct);
-        if (listing is null)
-            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Original listing no longer exists.");
-
-        if (listing.Status == ListingStatus.CreateFailed)
-        {
-            throw new MarketplaceApiException(
-                record.ResponseStatusCode >= 400 ? record.ResponseStatusCode : StatusCodes.Status409Conflict,
-                record.ErrorCode ?? MarketplaceErrorCodes.ItemLocked,
-                record.ErrorDetail ?? "Listing creation failed."
-            );
-        }
-
-        var statusCode = listing.Status == ListingStatus.PendingLock
-            ? StatusCodes.Status202Accepted
-            : StatusCodes.Status201Created;
-
-        return new CreateListingOutcome(statusCode, ToDto(listing));
-    }
-
-    private async Task MarkListingCreateFailedAsync(
+    public async Task<PlaceBidOutcome> PlaceBidAsync(
+        Guid bidderId,
         Guid listingId,
-        Guid idempotencyRecordId,
-        int statusCode,
-        string errorCode,
-        string errorDetail,
+        string idempotencyKey,
+        PlaceBidRequest request,
         CancellationToken ct)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
-        if (listing is not null && listing.Status == ListingStatus.PendingLock)
-        {
-            listing.Status = ListingStatus.CreateFailed;
-            listing.Version += 1;
-            listing.UpdatedAt = now;
-        }
-
-        var record = await _db.HttpIdempotencyRecords.SingleOrDefaultAsync(x => x.RecordId == idempotencyRecordId, ct);
-        if (record is not null)
-        {
-            record.ResponseStatusCode = statusCode;
-            record.ErrorCode = errorCode;
-            record.ErrorDetail = errorDetail;
-            record.UpdatedAt = now;
-        }
-
-        await _db.SaveChangesAsync(ct);
-    }
-
-    private static void ValidateCreateRequest(string idempotencyKey, CreateListingRequest request)
     {
         var errors = new List<string>();
-
-        if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 128)
-            errors.Add("Idempotency-Key header is required and must be 1..128 characters.");
-        if (request.ItemId == Guid.Empty)
-            errors.Add("itemId must be a non-empty UUID.");
-        if (request.Quantity < 1)
-            errors.Add("quantity must be at least 1.");
-        if (request.UnitPrice < 1)
-            errors.Add("unitPrice must be at least 1.");
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            errors.Add("Idempotency-Key header is required.");
+        if (request.Amount < 1)
+            errors.Add("amount must be at least 1 Gem.");
 
         if (errors.Count > 0)
             throw new MarketplaceApiException(400, MarketplaceErrorCodes.ValidationError, "Request validation failed.", errors.ToArray());
+
+        await EnsureCanTradeAsync(bidderId, ct);
+
+        var trimmedKey = idempotencyKey.Trim();
+        var scope = $"bids:{listingId:D}";
+        var fingerprint = ComputeHash($"{listingId:D}|{request.Amount}");
+
+        var existingIdemp = await _db.HttpIdempotencyRecords
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x =>
+                x.ActorId == bidderId &&
+                x.Operation == PlaceBidOperation &&
+                x.ResourceScope == scope &&
+                x.IdempotencyKey == trimmedKey, ct);
+
+        if (existingIdemp is not null)
+        {
+            if (!string.Equals(existingIdemp.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+                throw new MarketplaceApiException(409, MarketplaceErrorCodes.IdempotencyConflict, "Idempotency-Key was already used with a different bid amount.");
+
+            if (existingIdemp.ResourceId.HasValue)
+            {
+                var existingBid = await _db.Bids.AsNoTracking().SingleOrDefaultAsync(x => x.BidId == existingIdemp.ResourceId.Value, ct);
+                var existingListing = await _db.Listings.AsNoTracking().SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
+                if (existingBid is not null && existingListing is not null)
+                    return new PlaceBidOutcome(200, ToBidDto(existingBid), ToDto(existingListing));
+            }
+        }
+
+        await using var lease = await _listingLock.TryAcquireAsync(listingId, TimeSpan.FromSeconds(_economyOptions.ListingLockTtlSeconds), ct);
+        if (lease is null)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing is currently processing another bid.");
+
+        var listing = await _db.Listings.SingleOrDefaultAsync(x => x.ListingId == listingId, ct);
+        if (listing is null)
+            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
+        if (listing.Status != ListingStatus.Active)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingNotActive, "Listing is not active.");
+        if (listing.ListingType != ListingType.Auction)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.InvalidListingType, "Bids can only be placed on Auction listings.");
+        if (listing.SellerId == bidderId)
+            throw new MarketplaceApiException(422, MarketplaceErrorCodes.SelfBid, "You cannot bid on your own listing.");
+
+        var now = DateTimeOffset.UtcNow;
+        if (listing.EndsAt.HasValue && now >= listing.EndsAt.Value)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.AuctionEnded, "This auction has already ended.");
+        if (listing.HighestBidderId == bidderId)
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.AlreadyHighestBidder, "You are already the highest bidder.");
+
+        var minRequired = listing.BidCount == 0
+            ? listing.StartingPrice
+            : checked((listing.CurrentHighestBid ?? listing.StartingPrice) + listing.MinBidIncrement);
+
+        if (request.Amount < minRequired)
+            throw new MarketplaceApiException(422, MarketplaceErrorCodes.BidTooLow, $"Bid amount must be at least {minRequired} Gem.");
+
+        var bidId = Guid.NewGuid();
+        var holdResult = await _walletClient.HoldBidFundsAsync(
+            new HoldBidFundsRequestDto(listingId, bidId, bidderId, request.Amount),
+            ct
+        );
+
+        if (holdResult.Outcome == WalletCallOutcomeType.BusinessRejected)
+        {
+            throw new MarketplaceApiException(
+                holdResult.StatusCode ?? 422,
+                holdResult.ErrorCode ?? MarketplaceErrorCodes.InsufficientBalance,
+                holdResult.ErrorDetail ?? "Insufficient available Gem balance to place bid."
+            );
+        }
+
+        if (holdResult.Outcome != WalletCallOutcomeType.Succeeded)
+            throw new MarketplaceApiException(503, MarketplaceErrorCodes.DependencyUnavailable, "Wallet service is unavailable to hold bid funds.");
+
+        var prevBidId = listing.WinningBidId;
+        var prevBidderId = listing.HighestBidderId;
+        var prevAmount = listing.CurrentHighestBid;
+
+        var bid = new Bid
+        {
+            BidId = bidId,
+            ListingId = listingId,
+            BidderId = bidderId,
+            Amount = request.Amount,
+            Status = BidStatus.Active,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        var amounts = PriceCalculator.ComputeTradeAmountsFromGross(request.Amount, listing.FeeBasisPoints);
+
+        if (prevBidId.HasValue)
+        {
+            var prevBid = await _db.Bids.SingleOrDefaultAsync(x => x.BidId == prevBidId.Value, ct);
+            if (prevBid is not null)
+            {
+                prevBid.Status = BidStatus.Outbid;
+                prevBid.UpdatedAt = now;
+            }
+        }
+
+        listing.CurrentHighestBid = request.Amount;
+        listing.HighestBidderId = bidderId;
+        listing.WinningBidId = bidId;
+        listing.BidCount++;
+        listing.GrossGem = amounts.GrossGem;
+        listing.FeeGem = amounts.FeeGem;
+        listing.SellerNetGem = amounts.SellerNetGem;
+        listing.UnitPrice = Math.Max(1, request.Amount / listing.Quantity);
+        listing.Version++;
+        listing.UpdatedAt = now;
+
+        _db.Bids.Add(bid);
+        _db.HttpIdempotencyRecords.Add(new HttpIdempotencyRecord
+        {
+            RecordId = Guid.NewGuid(),
+            ActorId = bidderId,
+            Operation = PlaceBidOperation,
+            ResourceScope = scope,
+            IdempotencyKey = trimmedKey,
+            RequestFingerprint = fingerprint,
+            ResourceId = bidId,
+            ResponseStatusCode = 201,
+            CreatedAt = now,
+            UpdatedAt = now
+        });
+
+        await _publishEndpoint.Publish(
+            new ListingBidPlacedEvent(listingId, Guid.NewGuid(), now, listing.ToSnapshot()),
+            ct
+        );
+
+        if (prevBidId.HasValue && prevBidderId.HasValue && prevAmount.HasValue)
+        {
+            var walletEndpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.WalletCommandsUri);
+            await walletEndpoint.Send(
+                new ReleaseBidHoldCommand(listingId, Guid.NewGuid(), listingId, prevBidId.Value, prevBidderId.Value, prevAmount.Value),
+                ct
+            );
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            _logger.LogWarning(ex, "Concurrency conflict saving bid {BidId} on listing {ListingId}; compensating new bid hold.", bidId, listingId);
+            _db.ChangeTracker.Clear();
+            var walletEndpoint = await _sendEndpointProvider.GetSendEndpoint(QueueNames.WalletCommandsUri);
+            await walletEndpoint.Send(
+                new ReleaseBidHoldCommand(listingId, Guid.NewGuid(), listingId, bidId, bidderId, request.Amount),
+                ct
+            );
+            await _db.SaveChangesAsync(ct);
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ListingBusy, "Listing was modified concurrently. Please retry your bid.");
+        }
+
+        return new PlaceBidOutcome(201, ToBidDto(bid), ToDto(listing));
     }
 
-    private static string ComputeFingerprint(CreateListingRequest request)
+    public async Task<IReadOnlyList<BidDto>> GetBidsAsync(Guid requesterId, Guid listingId, CancellationToken ct)
     {
-        var raw = $"{request.ItemId:D}|{request.Quantity}|{request.UnitPrice}";
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+        await EnsureNotBannedAsync(requesterId, ct);
+
+        var exists = await _db.Listings.AsNoTracking().AnyAsync(x => x.ListingId == listingId, ct);
+        if (!exists)
+            throw new MarketplaceApiException(404, MarketplaceErrorCodes.ListingNotFound, "Listing was not found.");
+
+        return await _db.Bids
+            .AsNoTracking()
+            .Where(x => x.ListingId == listingId)
+            .OrderByDescending(x => x.Amount)
+            .ThenByDescending(x => x.CreatedAt)
+            .Take(50)
+            .Select(x => ToBidDto(x))
+            .ToListAsync(ct);
     }
 
-    private static ListingDto ToDto(Listing l) => new(
-        l.ListingId,
-        l.SellerId,
-        l.ItemId,
-        l.TemplateId,
-        l.ItemName,
-        l.Category,
-        l.Rarity,
-        l.Quantity,
-        l.UnitPrice,
-        l.GrossGem,
-        l.Status,
-        l.Version,
-        l.CreatedAt,
-        l.UpdatedAt
+    private async Task EnsureNotBannedAsync(Guid userId, CancellationToken ct)
+    {
+        var access = await _authClient.GetAccessStatusAsync(userId, ct);
+        if (string.Equals(access.Status, "Banned", StringComparison.OrdinalIgnoreCase))
+            throw new MarketplaceApiException(403, MarketplaceErrorCodes.AccountBanned, "Account is banned.");
+    }
+
+    private async Task EnsureCanTradeAsync(Guid userId, CancellationToken ct)
+    {
+        var access = await _authClient.GetAccessStatusAsync(userId, ct);
+        if (string.Equals(access.Status, "Banned", StringComparison.OrdinalIgnoreCase))
+            throw new MarketplaceApiException(403, MarketplaceErrorCodes.AccountBanned, "Account is banned.");
+        if (string.Equals(access.Status, "TradeRestricted", StringComparison.OrdinalIgnoreCase) || !access.CanTrade)
+            throw new MarketplaceApiException(403, MarketplaceErrorCodes.TradeRestricted, "Account is restricted from trading.");
+    }
+
+    private static string ComputeHash(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes);
+    }
+
+    public static ListingDto ToDto(Listing x) => new(
+        x.ListingId,
+        x.SellerId,
+        x.GameId,
+        x.GameCode,
+        x.GameName,
+        x.ItemId,
+        x.TemplateId,
+        x.ExternalItemCode,
+        x.ItemName,
+        x.ItemMetadataJson,
+        x.Quantity,
+        x.ListingType,
+        x.UnitPrice,
+        x.GrossGem,
+        x.StartingPrice,
+        x.MinBidIncrement,
+        x.CurrentHighestBid,
+        x.HighestBidderId,
+        x.BidCount,
+        x.EndsAt,
+        x.Status,
+        x.Version,
+        x.CreatedAt,
+        x.UpdatedAt
+    );
+
+    public static BidDto ToBidDto(Bid b) => new(
+        b.BidId,
+        b.ListingId,
+        b.BidderId,
+        b.Amount,
+        b.Status.ToString(),
+        b.CreatedAt
     );
 }

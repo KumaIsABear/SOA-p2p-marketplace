@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marketplace.API.Application.Common;
 using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
+using Marketplace.Contracts.V1;
 
 namespace Marketplace.API.Infrastructure.Clients;
 
@@ -116,9 +117,6 @@ public sealed class InventoryClient : IInventoryClient
         {
             using var response = await _http.GetAsync($"/internal/v1/inventory/trades/{tradeId}/trace", ct);
 
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return null;
-
             if (!response.IsSuccessStatusCode)
                 return null;
 
@@ -127,6 +125,24 @@ public sealed class InventoryClient : IInventoryClient
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "INV-I06 transfer trace query failed for trade {TradeId}.", tradeId);
+            return null;
+        }
+    }
+
+    public async Task<InventoryReceiptVerificationResponseDto?> VerifyTransferReceiptAsync(TransferReceipt receipt, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await _http.PostAsJsonAsync("/internal/v1/inventory/receipts/verify", receipt, JsonOptions, ct);
+
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            return await response.Content.ReadFromJsonAsync<InventoryReceiptVerificationResponseDto>(JsonOptions, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Inventory receipt verification failed for trade {TradeId}.", receipt.TradeId);
             return null;
         }
     }
