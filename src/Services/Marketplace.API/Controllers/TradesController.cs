@@ -9,7 +9,6 @@ namespace Marketplace.API.Controllers;
 
 [ApiController]
 [Route("api/v1/marketplace")]
-[Authorize(Roles = "Player")]
 public sealed class TradesController : ControllerBase
 {
     private readonly ITradeQueryService _tradeQueryService;
@@ -24,6 +23,7 @@ public sealed class TradesController : ControllerBase
     }
 
     [HttpGet("history")]
+    [Authorize(Roles = "Player")]
     public async Task<ActionResult<TradePageDto>> GetHistory(
         [FromQuery] string? side = null,
         [FromQuery] string? status = null,
@@ -39,6 +39,7 @@ public sealed class TradesController : ControllerBase
     }
 
     [HttpGet("trades/{tradeId:guid}")]
+    [Authorize(Roles = "Player")]
     public async Task<ActionResult<TradeDto>> GetTrade(
         [FromRoute] Guid tradeId,
         CancellationToken ct)
@@ -49,6 +50,7 @@ public sealed class TradesController : ControllerBase
     }
 
     [HttpPost("trades/{tradeId:guid}/confirm")]
+    [Authorize(Roles = "Player")]
     public async Task<ActionResult<TradeDto>> ConfirmTrade(
         [FromRoute] Guid tradeId,
         CancellationToken ct)
@@ -59,6 +61,7 @@ public sealed class TradesController : ControllerBase
     }
 
     [HttpPost("trades/{tradeId:guid}/dispute")]
+    [Authorize(Roles = "Player")]
     public async Task<ActionResult<TradeDto>> DisputeTrade(
         [FromRoute] Guid tradeId,
         [FromBody] DisputeTradeRequest request,
@@ -70,22 +73,26 @@ public sealed class TradesController : ControllerBase
     }
 
     [HttpGet("trades/{tradeId:guid}/receipt")]
+    [Authorize(Roles = "Player,PlatformAdmin,CS")]
     public async Task<ActionResult<TradeReceiptDto>> GetReceipt(
         [FromRoute] Guid tradeId,
         CancellationToken ct)
     {
         var userId = GetAuthenticatedUserId();
-        var result = await _tradeEscrowService.GetReceiptAsync(userId, tradeId, ct);
+        var isStaff = User.IsInRole("PlatformAdmin") || User.IsInRole("CS");
+        var result = await _tradeEscrowService.GetReceiptAsync(userId, isStaff, tradeId, ct);
         return Ok(result);
     }
 
     [HttpPost("trades/{tradeId:guid}/receipt/verify")]
+    [Authorize(Roles = "Player,PlatformAdmin,CS")]
     public async Task<ActionResult<ReceiptVerificationDto>> VerifyReceipt(
         [FromRoute] Guid tradeId,
         CancellationToken ct)
     {
         var userId = GetAuthenticatedUserId();
-        var result = await _tradeEscrowService.VerifyReceiptAsync(userId, tradeId, ct);
+        var isStaff = User.IsInRole("PlatformAdmin") || User.IsInRole("CS");
+        var result = await _tradeEscrowService.VerifyReceiptAsync(userId, isStaff, tradeId, ct);
         return Ok(result);
     }
 

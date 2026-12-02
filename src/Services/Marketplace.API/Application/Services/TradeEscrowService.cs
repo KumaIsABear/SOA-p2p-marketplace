@@ -171,7 +171,7 @@ public sealed class TradeEscrowService : ITradeEscrowService
         return TradeQueryService.ToDto(trade);
     }
 
-    public async Task<TradeReceiptDto> GetReceiptAsync(Guid requesterId, Guid tradeId, CancellationToken ct)
+    public async Task<TradeReceiptDto> GetReceiptAsync(Guid requesterId, bool isStaff, Guid tradeId, CancellationToken ct)
     {
         await EnsureNotBannedAsync(requesterId, ct);
 
@@ -179,7 +179,7 @@ public sealed class TradeEscrowService : ITradeEscrowService
             .AsNoTracking()
             .SingleOrDefaultAsync(x => x.TradeId == tradeId, ct);
 
-        if (trade is null || (trade.BuyerId != requesterId && trade.SellerId != requesterId))
+        if (trade is null || (!isStaff && trade.BuyerId != requesterId && trade.SellerId != requesterId))
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.TradeNotFound, "Trade was not found.");
 
         var transferReceipt = Deserialize<TransferReceipt>(trade.TransferReceiptJson);
@@ -198,7 +198,7 @@ public sealed class TradeEscrowService : ITradeEscrowService
         );
     }
 
-    public async Task<ReceiptVerificationDto> VerifyReceiptAsync(Guid requesterId, Guid tradeId, CancellationToken ct)
+    public async Task<ReceiptVerificationDto> VerifyReceiptAsync(Guid requesterId, bool isStaff, Guid tradeId, CancellationToken ct)
     {
         await EnsureNotBannedAsync(requesterId, ct);
 
@@ -206,7 +206,7 @@ public sealed class TradeEscrowService : ITradeEscrowService
             .AsNoTracking()
             .SingleOrDefaultAsync(x => x.TradeId == tradeId, ct);
 
-        if (trade is null || (trade.BuyerId != requesterId && trade.SellerId != requesterId))
+        if (trade is null || (!isStaff && trade.BuyerId != requesterId && trade.SellerId != requesterId))
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.TradeNotFound, "Trade was not found.");
 
         var transferReceipt = Deserialize<TransferReceipt>(trade.TransferReceiptJson);
