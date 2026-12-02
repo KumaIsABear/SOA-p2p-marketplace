@@ -6,45 +6,43 @@ namespace Admin.API.Infrastructure.Persistence;
 public sealed class AdminDbContext : DbContext {
     public AdminDbContext(DbContextOptions<AdminDbContext> options) : base(options) { }
 
-    public DbSet<PricePolicy> PricePolicies => Set<PricePolicy>();
-    public DbSet<PricePolicyAudit> PricePolicyAudits => Set<PricePolicyAudit>();
+    public DbSet<PlatformFeeConfig> PlatformFeeConfigs => Set<PlatformFeeConfig>();
+    public DbSet<PlatformFeeConfigAudit> PlatformFeeConfigAudits => Set<PlatformFeeConfigAudit>();
     public DbSet<TradeFact> TradeFacts => Set<TradeFact>();
     public DbSet<MarketDailySummary> MarketDailySummaries => Set<MarketDailySummary>();
     public DbSet<ModerationAction> ModerationActions => Set<ModerationAction>();
     public DbSet<HttpIdempotencyRecord> HttpIdempotencyRecords => Set<HttpIdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
-        modelBuilder.Entity<PricePolicy>(entity => {
-            entity.ToTable("Price_Policies", table => {
-                table.HasCheckConstraint("CK_Price_Policies_BasePrice_Positive", "[BasePrice] >= 1");
-                table.HasCheckConstraint("CK_Price_Policies_BandBasisPoints_Range", "[BandBasisPoints] >= 0 AND [BandBasisPoints] <= 9999");
-                table.HasCheckConstraint("CK_Price_Policies_Version_Positive", "[Version] >= 1");
+        modelBuilder.Entity<PlatformFeeConfig>(entity => {
+            entity.ToTable("Platform_Fee_Configs", table => {
+                table.HasCheckConstraint("CK_Platform_Fee_Configs_FeeBps_Range", "[FeeBasisPoints] >= 0 AND [FeeBasisPoints] <= 5000");
+                table.HasCheckConstraint("CK_Platform_Fee_Configs_Version_Positive", "[Version] >= 1");
             });
 
-            entity.HasKey(p => p.TemplateId);
-            entity.Property(p => p.BasePrice).IsRequired();
-            entity.Property(p => p.BandBasisPoints).IsRequired();
-            entity.Property(p => p.Version).IsRequired().IsConcurrencyToken();
-            entity.Property(p => p.UpdatedAt).IsRequired();
+            entity.HasKey(c => c.ConfigId);
+            entity.Property(c => c.ConfigId).ValueGeneratedNever();
+            entity.Property(c => c.FeeBasisPoints).IsRequired();
+            entity.Property(c => c.Version).IsRequired().IsConcurrencyToken();
+            entity.Property(c => c.UpdatedAt).IsRequired();
         });
 
-        modelBuilder.Entity<PricePolicyAudit>(entity => {
-            entity.ToTable("Price_Policy_Audits");
+        modelBuilder.Entity<PlatformFeeConfigAudit>(entity => {
+            entity.ToTable("Platform_Fee_Config_Audits");
 
             entity.HasKey(a => a.AuditId);
-            entity.Property(a => a.TemplateId).IsRequired();
+            entity.Property(a => a.ConfigId).IsRequired();
             entity.Property(a => a.ActorId).IsRequired();
-            entity.Property(a => a.BasePrice).IsRequired();
-            entity.Property(a => a.BandBasisPoints).IsRequired();
+            entity.Property(a => a.FeeBasisPoints).IsRequired();
             entity.Property(a => a.Version).IsRequired();
             entity.Property(a => a.Reason).IsRequired().HasMaxLength(500);
             entity.Property(a => a.CreatedAt).IsRequired();
 
-            entity.HasIndex(a => new { a.TemplateId, a.CreatedAt });
+            entity.HasIndex(a => new { a.ConfigId, a.Version });
 
-            entity.HasOne(a => a.Policy)
-                .WithMany(p => p.Audits)
-                .HasForeignKey(a => a.TemplateId)
+            entity.HasOne(a => a.Config)
+                .WithMany(c => c.Audits)
+                .HasForeignKey(a => a.ConfigId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -56,12 +54,14 @@ public sealed class AdminDbContext : DbContext {
             });
 
             entity.HasKey(tf => tf.TradeId);
+            entity.Property(tf => tf.GameId).IsRequired();
             entity.Property(tf => tf.TemplateId).IsRequired();
             entity.Property(tf => tf.GrossGem).IsRequired();
             entity.Property(tf => tf.FeeGem).IsRequired();
             entity.Property(tf => tf.Quantity).IsRequired();
             entity.Property(tf => tf.CompletedAt).IsRequired();
 
+            entity.HasIndex(tf => new { tf.GameId, tf.TemplateId, tf.CompletedAt });
             entity.HasIndex(tf => new { tf.TemplateId, tf.CompletedAt });
             entity.HasIndex(tf => tf.CompletedAt);
         });
@@ -71,8 +71,10 @@ public sealed class AdminDbContext : DbContext {
                 table.HasCheckConstraint("CK_Market_Daily_Summaries_ReferencePrice_Positive", "[ReferencePrice] >= 1");
             });
 
-            entity.HasKey(s => new { s.Day, s.TemplateId });
+            entity.HasKey(s => new { s.Day, s.GameId, s.TemplateId });
             entity.Property(s => s.Day).HasColumnType("date").IsRequired();
+            entity.Property(s => s.GameId).IsRequired();
+            entity.Property(s => s.TemplateId).IsRequired();
             entity.Property(s => s.TradeCount).IsRequired();
             entity.Property(s => s.TotalGrossGem).IsRequired();
             entity.Property(s => s.TotalFeeGem).IsRequired();
@@ -80,7 +82,7 @@ public sealed class AdminDbContext : DbContext {
             entity.Property(s => s.ReferencePrice).IsRequired();
             entity.Property(s => s.UpdatedAt).IsRequired();
 
-            entity.HasIndex(s => new { s.TemplateId, s.Day });
+            entity.HasIndex(s => new { s.GameId, s.TemplateId, s.Day });
         });
 
         modelBuilder.Entity<ModerationAction>(entity => {

@@ -14,6 +14,7 @@ public sealed record MarketListingStatsDto(
 
 public sealed record MarketStatisticDto(
     DateOnly Day,
+    Guid GameId,
     Guid TemplateId,
     long TradeCount,
     long Volume,
@@ -34,6 +35,7 @@ public sealed record MarketStatisticPageDto(
 
 public sealed record MarketOverviewDto(
     DateOnly Day,
+    Guid? GameId,
     long TradeCount,
     long Volume,
     long TotalGrossGem,

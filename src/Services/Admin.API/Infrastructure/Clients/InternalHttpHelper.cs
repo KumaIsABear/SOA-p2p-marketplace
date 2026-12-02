@@ -38,6 +38,7 @@ internal static class InternalHttpHelper {
             HttpStatusCode.NotFound => new InternalCallResult<T>(InternalCallOutcome.NotFound, default, problem?.Code, problem?.Detail),
             HttpStatusCode.BadRequest => new InternalCallResult<T>(InternalCallOutcome.BadRequest, default, problem?.Code, problem?.Detail),
             HttpStatusCode.Conflict => new InternalCallResult<T>(InternalCallOutcome.Conflict, default, problem?.Code, problem?.Detail),
+            HttpStatusCode.UnprocessableEntity => new InternalCallResult<T>(InternalCallOutcome.UnprocessableEntity, default, problem?.Code, problem?.Detail),
             _ => new InternalCallResult<T>(InternalCallOutcome.Unavailable, default, problem?.Code, problem?.Detail)
         };
     }

@@ -21,9 +21,14 @@ public sealed class RedisAnalyticsCache : IAnalyticsCache {
         _redis = redis;
     }
 
-    public async Task<MarketStatisticDto?> GetAsync(DateOnly day, Guid templateId, CancellationToken cancellationToken) {
+    public async Task<MarketStatisticDto?> GetAsync(
+        DateOnly day,
+        Guid gameId,
+        Guid templateId,
+        CancellationToken cancellationToken
+    ) {
         var db = _redis.GetDatabase();
-        var value = await db.StringGetAsync(CacheKeys.Analytics(day, templateId));
+        var value = await db.StringGetAsync(CacheKeys.Analytics(day, gameId, templateId));
         if (value.IsNullOrEmpty) {
             return null;
         }
@@ -33,7 +38,7 @@ public sealed class RedisAnalyticsCache : IAnalyticsCache {
 
     public async Task SetAsync(MarketStatisticDto statistic, CancellationToken cancellationToken) {
         var db = _redis.GetDatabase();
-        var key = CacheKeys.Analytics(statistic.Day, statistic.TemplateId);
+        var key = CacheKeys.Analytics(statistic.Day, statistic.GameId, statistic.TemplateId);
         var payload = JsonSerializer.Serialize(statistic, JsonOptions);
         await db.StringSetAsync(key, payload, DefaultTtl);
     }

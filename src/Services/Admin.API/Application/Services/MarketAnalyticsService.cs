@@ -16,7 +16,6 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
     private readonly AdminDbContext _db;
     private readonly IAnalyticsCache _analyticsCache;
-    private readonly IPricePolicyService _pricePolicyService;
     private readonly IWalletInternalClient _walletClient;
     private readonly IMarketplaceInternalClient _marketplaceClient;
     private readonly TimeZoneInfo _businessTimeZone;
@@ -25,7 +24,6 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
     public MarketAnalyticsService(
         AdminDbContext db,
         IAnalyticsCache analyticsCache,
-        IPricePolicyService pricePolicyService,
         IWalletInternalClient walletClient,
         IMarketplaceInternalClient marketplaceClient,
         IOptions<AnalyticsOptions> analyticsOptions,
@@ -33,7 +31,6 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
     ) {
         _db = db;
         _analyticsCache = analyticsCache;
-        _pricePolicyService = pricePolicyService;
         _walletClient = walletClient;
         _marketplaceClient = marketplaceClient;
         _businessTimeZone = ResolveTimeZone(analyticsOptions.Value.TimeZoneId);
@@ -46,8 +43,14 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
     }
 
     public async Task RecordTradeCompletedAsync(TradeCompletedEvent tradeEvent, CancellationToken cancellationToken) {
-        if (tradeEvent.TradeId == Guid.Empty || tradeEvent.TemplateId == Guid.Empty || tradeEvent.Quantity < 1 || tradeEvent.GrossGem < 1 || tradeEvent.FeeGem < 0) {
-            _logger.LogWarning("Skipping invalid TradeCompletedEvent TradeId={TradeId}.", tradeEvent.TradeId);
+        var gameId = tradeEvent.Listing?.GameId ?? Guid.Empty;
+        if (tradeEvent.TradeId == Guid.Empty
+            || gameId == Guid.Empty
+            || tradeEvent.TemplateId == Guid.Empty
+            || tradeEvent.Quantity < 1
+            || tradeEvent.GrossGem < 1
+            || tradeEvent.FeeGem < 0) {
+            _logger.LogWarning("Skipping invalid TradeCompletedEvent TradeId={TradeId} GameId={GameId}.", tradeEvent.TradeId, gameId);
             return;
         }
 
@@ -65,6 +68,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
             _db.TradeFacts.Add(new TradeFact {
                 TradeId = tradeEvent.TradeId,
+                GameId = gameId,
                 TemplateId = tradeEvent.TemplateId,
                 GrossGem = tradeEvent.GrossGem,
                 FeeGem = tradeEvent.FeeGem,
@@ -83,7 +87,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         var today = GetCurrentBusinessDay();
         var now = DateTimeOffset.UtcNow;
 
-        var computed = await ComputeTemplateDayStatisticFromFactsAsync(eventDay, tradeEvent.TemplateId, now, cancellationToken);
+        var computed = await ComputeTemplateDayStatisticFromFactsAsync(eventDay, gameId, tradeEvent.TemplateId, now, cancellationToken);
         if (computed is not null) {
             await TrySetCacheAsync(computed, cancellationToken);
 
@@ -91,32 +95,37 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
                 await UpsertDailySummaryAsync(computed, now, cancellationToken);
             }
         }
-
-        await _pricePolicyService.GetAndRefreshAsync(tradeEvent.TemplateId, cancellationToken);
     }
 
     public async Task ReconcileDayAsync(DateOnly businessDay, CancellationToken cancellationToken) {
         var now = DateTimeOffset.UtcNow;
-        var stats = await ComputeDayStatisticsFromFactsAsync(businessDay, null, now, cancellationToken);
+        var stats = await ComputeDayStatisticsFromFactsAsync(businessDay, null, null, now, cancellationToken);
 
         foreach (var stat in stats) {
             await UpsertDailySummaryAsync(stat, now, cancellationToken);
             await TrySetCacheAsync(stat, cancellationToken);
         }
 
-        _logger.LogInformation("Reconciled market daily summaries for business day {Day}: {Count} templates.", businessDay.ToString("yyyy-MM-dd"), stats.Count);
+        _logger.LogInformation("Reconciled market daily summaries for business day {Day}: {Count} (game, template) rows.", businessDay.ToString("yyyy-MM-dd"), stats.Count);
     }
 
     public async Task<AdminResult<MarketOverviewDto>> GetOverviewAsync(
         DateOnly? day,
+        Guid? gameId,
         string correlationId,
         CancellationToken cancellationToken
     ) {
+        if (gameId.HasValue && gameId.Value == Guid.Empty) {
+            return AdminResult<MarketOverviewDto>.Failure(
+                AdminErrors.ValidationError("gameId must be a valid non-empty UUID.", ["gameId must be a valid non-empty UUID."])
+            );
+        }
+
         var today = GetCurrentBusinessDay();
         var targetDay = day ?? today;
         var now = DateTimeOffset.UtcNow;
 
-        var dayStats = await LoadDayStatisticsAsync(targetDay, null, today, now, cancellationToken);
+        var dayStats = await LoadDayStatisticsAsync(targetDay, gameId, null, today, now, cancellationToken);
 
         var tradeCount = dayStats.Sum(s => s.TradeCount);
         var volume = dayStats.Sum(s => s.Volume);
@@ -149,6 +158,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
         var overview = new MarketOverviewDto(
             targetDay,
+            gameId,
             tradeCount,
             volume,
             totalGrossGem,
@@ -164,6 +174,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
     }
 
     public async Task<AdminResult<MarketStatisticPageDto>> GetHistoryAsync(
+        Guid? gameId,
         Guid? templateId,
         DateOnly? from,
         DateOnly? to,
@@ -172,6 +183,10 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         CancellationToken cancellationToken
     ) {
         var errors = new List<string>();
+
+        if (gameId.HasValue && gameId.Value == Guid.Empty) {
+            errors.Add("gameId must be a valid non-empty UUID.");
+        }
 
         if (templateId.HasValue && templateId.Value == Guid.Empty) {
             errors.Add("templateId must be a valid non-empty UUID.");
@@ -212,7 +227,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         var today = GetCurrentBusinessDay();
         var now = DateTimeOffset.UtcNow;
 
-        var combined = new Dictionary<(DateOnly Day, Guid TemplateId), MarketStatisticDto>();
+        var combined = new Dictionary<(DateOnly Day, Guid GameId, Guid TemplateId), MarketStatisticDto>();
 
         var pastEnd = toDay < today ? toDay : today;
         if (fromDay < pastEnd) {
@@ -220,14 +235,19 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
                 .AsNoTracking()
                 .Where(s => s.Day >= fromDay && s.Day < pastEnd);
 
+            if (gameId.HasValue) {
+                summariesQuery = summariesQuery.Where(s => s.GameId == gameId.Value);
+            }
+
             if (templateId.HasValue) {
                 summariesQuery = summariesQuery.Where(s => s.TemplateId == templateId.Value);
             }
 
             var summaries = await summariesQuery.ToListAsync(cancellationToken);
             foreach (var s in summaries) {
-                combined[(s.Day, s.TemplateId)] = new MarketStatisticDto(
+                combined[(s.Day, s.GameId, s.TemplateId)] = new MarketStatisticDto(
                     s.Day,
+                    s.GameId,
                     s.TemplateId,
                     s.TradeCount,
                     s.Volume,
@@ -247,27 +267,32 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
                 .AsNoTracking()
                 .Where(tf => tf.CompletedAt >= pastStartUtc && tf.CompletedAt < pastEndUtc);
 
+            if (gameId.HasValue) {
+                pastFactsQuery = pastFactsQuery.Where(tf => tf.GameId == gameId.Value);
+            }
+
             if (templateId.HasValue) {
                 pastFactsQuery = pastFactsQuery.Where(tf => tf.TemplateId == templateId.Value);
             }
 
             var pastFacts = await pastFactsQuery.ToListAsync(cancellationToken);
-            foreach (var group in pastFacts.GroupBy(tf => (Day: ToBusinessDay(tf.CompletedAt), tf.TemplateId))) {
+            foreach (var group in pastFacts.GroupBy(tf => (Day: ToBusinessDay(tf.CompletedAt), tf.GameId, tf.TemplateId))) {
                 if (!combined.ContainsKey(group.Key)) {
-                    combined[group.Key] = BuildStatistic(group.Key.Day, group.Key.TemplateId, group, now);
+                    combined[group.Key] = BuildStatistic(group.Key.Day, group.Key.GameId, group.Key.TemplateId, group, now);
                 }
             }
         }
 
         if (fromDay <= today && today < toDay) {
-            var todayStats = await LoadTodayStatisticsAsync(today, templateId, now, cancellationToken);
+            var todayStats = await LoadTodayStatisticsAsync(today, gameId, templateId, now, cancellationToken);
             foreach (var stat in todayStats) {
-                combined[(stat.Day, stat.TemplateId)] = stat;
+                combined[(stat.Day, stat.GameId, stat.TemplateId)] = stat;
             }
         }
 
         var ordered = combined.Values
             .OrderByDescending(s => s.Day)
+            .ThenBy(s => s.GameId)
             .ThenBy(s => s.TemplateId)
             .ToList();
 
@@ -284,18 +309,23 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
     private async Task<List<MarketStatisticDto>> LoadDayStatisticsAsync(
         DateOnly targetDay,
+        Guid? gameId,
         Guid? templateId,
         DateOnly today,
         DateTimeOffset now,
         CancellationToken cancellationToken
     ) {
         if (targetDay == today) {
-            return await LoadTodayStatisticsAsync(today, templateId, now, cancellationToken);
+            return await LoadTodayStatisticsAsync(today, gameId, templateId, now, cancellationToken);
         }
 
         var query = _db.MarketDailySummaries
             .AsNoTracking()
             .Where(s => s.Day == targetDay);
+
+        if (gameId.HasValue) {
+            query = query.Where(s => s.GameId == gameId.Value);
+        }
 
         if (templateId.HasValue) {
             query = query.Where(s => s.TemplateId == templateId.Value);
@@ -305,6 +335,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         if (summaries.Count > 0) {
             return summaries.Select(s => new MarketStatisticDto(
                 s.Day,
+                s.GameId,
                 s.TemplateId,
                 s.TradeCount,
                 s.Volume,
@@ -317,22 +348,23 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
             )).ToList();
         }
 
-        return await ComputeDayStatisticsFromFactsAsync(targetDay, templateId, now, cancellationToken);
+        return await ComputeDayStatisticsFromFactsAsync(targetDay, gameId, templateId, now, cancellationToken);
     }
 
     private async Task<List<MarketStatisticDto>> LoadTodayStatisticsAsync(
         DateOnly today,
+        Guid? gameId,
         Guid? templateId,
         DateTimeOffset now,
         CancellationToken cancellationToken
     ) {
-        if (templateId.HasValue) {
-            var cached = await TryGetCacheAsync(today, templateId.Value, cancellationToken);
+        if (gameId.HasValue && templateId.HasValue) {
+            var cached = await TryGetCacheAsync(today, gameId.Value, templateId.Value, cancellationToken);
             if (cached is not null) {
                 return [cached];
             }
 
-            var computedSingle = await ComputeTemplateDayStatisticFromFactsAsync(today, templateId.Value, now, cancellationToken);
+            var computedSingle = await ComputeTemplateDayStatisticFromFactsAsync(today, gameId.Value, templateId.Value, now, cancellationToken);
             if (computedSingle is not null) {
                 await TrySetCacheAsync(computedSingle, cancellationToken);
                 return [computedSingle];
@@ -341,7 +373,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
             return [];
         }
 
-        var computed = await ComputeDayStatisticsFromFactsAsync(today, null, now, cancellationToken);
+        var computed = await ComputeDayStatisticsFromFactsAsync(today, gameId, templateId, now, cancellationToken);
         foreach (var stat in computed) {
             await TrySetCacheAsync(stat, cancellationToken);
         }
@@ -351,16 +383,18 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
     private async Task<MarketStatisticDto?> ComputeTemplateDayStatisticFromFactsAsync(
         DateOnly businessDay,
+        Guid gameId,
         Guid templateId,
         DateTimeOffset now,
         CancellationToken cancellationToken
     ) {
-        var list = await ComputeDayStatisticsFromFactsAsync(businessDay, templateId, now, cancellationToken);
+        var list = await ComputeDayStatisticsFromFactsAsync(businessDay, gameId, templateId, now, cancellationToken);
         return list.Count > 0 ? list[0] : null;
     }
 
     private async Task<List<MarketStatisticDto>> ComputeDayStatisticsFromFactsAsync(
         DateOnly businessDay,
+        Guid? gameId,
         Guid? templateId,
         DateTimeOffset now,
         CancellationToken cancellationToken
@@ -370,6 +404,10 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         var query = _db.TradeFacts
             .AsNoTracking()
             .Where(tf => tf.CompletedAt >= startUtc && tf.CompletedAt < endUtc);
+
+        if (gameId.HasValue) {
+            query = query.Where(tf => tf.GameId == gameId.Value);
+        }
 
         if (templateId.HasValue) {
             query = query.Where(tf => tf.TemplateId == templateId.Value);
@@ -381,14 +419,16 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         }
 
         return facts
-            .GroupBy(tf => tf.TemplateId)
-            .OrderBy(g => g.Key)
-            .Select(g => BuildStatistic(businessDay, g.Key, g, now))
+            .GroupBy(tf => (tf.GameId, tf.TemplateId))
+            .OrderBy(g => g.Key.GameId)
+            .ThenBy(g => g.Key.TemplateId)
+            .Select(g => BuildStatistic(businessDay, g.Key.GameId, g.Key.TemplateId, g, now))
             .ToList();
     }
 
     private static MarketStatisticDto BuildStatistic(
         DateOnly day,
+        Guid gameId,
         Guid templateId,
         IEnumerable<TradeFact> facts,
         DateTimeOffset asOf
@@ -421,6 +461,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
 
         return new MarketStatisticDto(
             day,
+            gameId,
             templateId,
             tradeCount,
             volume,
@@ -439,11 +480,15 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
             _db.ChangeTracker.Clear();
 
             var existing = await _db.MarketDailySummaries
-                .FirstOrDefaultAsync(s => s.Day == stat.Day && s.TemplateId == stat.TemplateId, cancellationToken);
+                .FirstOrDefaultAsync(
+                    s => s.Day == stat.Day && s.GameId == stat.GameId && s.TemplateId == stat.TemplateId,
+                    cancellationToken
+                );
 
             if (existing is null) {
                 _db.MarketDailySummaries.Add(new MarketDailySummary {
                     Day = stat.Day,
+                    GameId = stat.GameId,
                     TemplateId = stat.TemplateId,
                     TradeCount = stat.TradeCount,
                     TotalGrossGem = stat.TotalGrossGem,
@@ -470,7 +515,10 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
             } catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex)) {
                 _db.ChangeTracker.Clear();
                 var raced = await _db.MarketDailySummaries
-                    .FirstAsync(s => s.Day == stat.Day && s.TemplateId == stat.TemplateId, cancellationToken);
+                    .FirstAsync(
+                        s => s.Day == stat.Day && s.GameId == stat.GameId && s.TemplateId == stat.TemplateId,
+                        cancellationToken
+                    );
 
                 raced.TradeCount = stat.TradeCount;
                 raced.TotalGrossGem = stat.TotalGrossGem;
@@ -486,11 +534,11 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         });
     }
 
-    private async Task<MarketStatisticDto?> TryGetCacheAsync(DateOnly day, Guid templateId, CancellationToken cancellationToken) {
+    private async Task<MarketStatisticDto?> TryGetCacheAsync(DateOnly day, Guid gameId, Guid templateId, CancellationToken cancellationToken) {
         try {
-            return await _analyticsCache.GetAsync(day, templateId, cancellationToken);
+            return await _analyticsCache.GetAsync(day, gameId, templateId, cancellationToken);
         } catch (Exception ex) {
-            _logger.LogWarning(ex, "Redis analytics read failed for {Day}/{TemplateId}.", day, templateId);
+            _logger.LogWarning(ex, "Redis analytics read failed for {Day}/{GameId}/{TemplateId}.", day, gameId, templateId);
             return null;
         }
     }
@@ -499,7 +547,7 @@ public sealed class MarketAnalyticsService : IMarketAnalyticsService {
         try {
             await _analyticsCache.SetAsync(stat, cancellationToken);
         } catch (Exception ex) {
-            _logger.LogWarning(ex, "Redis analytics write failed for {Day}/{TemplateId}.", stat.Day, stat.TemplateId);
+            _logger.LogWarning(ex, "Redis analytics write failed for {Day}/{GameId}/{TemplateId}.", stat.Day, stat.GameId, stat.TemplateId);
         }
     }
 

@@ -15,11 +15,14 @@ namespace Admin.API.Application.Services;
 
 public sealed class SupportService : ISupportService {
     private const string ModerateOperationName = "ADM-07:ModerateUser";
+    private const string ResolveDisputeOperationName = "ADM-09:ResolveDispute";
     private const int MaxConcurrencyRetries = 3;
 
     private static readonly HashSet<string> AllowedTradeStatuses = new(StringComparer.Ordinal) {
         "HoldingFunds",
         "Transferring",
+        "AwaitingConfirmation",
+        "Disputed",
         "Settling",
         "Finalizing",
         "ReversingItem",
@@ -127,7 +130,7 @@ public sealed class SupportService : ISupportService {
         }
 
         if (!string.IsNullOrWhiteSpace(status) && !AllowedTradeStatuses.Contains(status.Trim())) {
-            errors.Add("status must be one of: HoldingFunds, Transferring, Settling, Finalizing, ReversingItem, ReleasingFunds, Completed, Failed.");
+            errors.Add("status must be one of: HoldingFunds, Transferring, AwaitingConfirmation, Disputed, Settling, Finalizing, ReversingItem, ReleasingFunds, Completed, Failed.");
         }
 
         if (page < 1) {
@@ -172,6 +175,146 @@ public sealed class SupportService : ISupportService {
         return AdminResult<TradePageDto>.Failure(
             AdminErrors.DependencyUnavailable("Marketplace trade search service is temporarily unavailable.")
         );
+    }
+
+    public async Task<AdminResult<TradePageDto>> GetDisputesAsync(
+        int page,
+        int pageSize,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        var errors = new List<string>();
+        if (page < 1) errors.Add("page must be greater than or equal to 1.");
+        if (pageSize < 1 || pageSize > 100) errors.Add("pageSize must be between 1 and 100.");
+
+        if (errors.Count > 0) {
+            return AdminResult<TradePageDto>.Failure(
+                AdminErrors.ValidationError("One or more validation errors occurred.", errors.ToArray())
+            );
+        }
+
+        var result = await _marketplaceClient.GetDisputesAsync(page, pageSize, correlationId, cancellationToken);
+        if (result.Outcome == InternalCallOutcome.Success && result.Value is not null) {
+            return AdminResult<TradePageDto>.Success(result.Value);
+        }
+
+        if (result.Outcome == InternalCallOutcome.BadRequest) {
+            return AdminResult<TradePageDto>.Failure(
+                AdminErrors.ValidationError(result.ErrorDetail ?? "Invalid disputes query parameters.")
+            );
+        }
+
+        return AdminResult<TradePageDto>.Failure(
+            AdminErrors.DependencyUnavailable("Marketplace disputes service is temporarily unavailable.")
+        );
+    }
+
+    public async Task<AdminResult<TradeDto>> ResolveDisputeAsync(
+        Guid tradeId,
+        Guid actorId,
+        string? idempotencyKey,
+        ResolveDisputeRequest request,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        var errors = new List<string>();
+        var trimmedKey = (idempotencyKey ?? string.Empty).Trim();
+        var rawDecision = (request.Decision ?? string.Empty).Trim();
+        var trimmedReason = (request.Reason ?? string.Empty).Trim();
+
+        string? normalizedDecision = null;
+        if (string.Equals(rawDecision, "Refund", StringComparison.OrdinalIgnoreCase)) {
+            normalizedDecision = "Refund";
+        } else if (string.Equals(rawDecision, "Settle", StringComparison.OrdinalIgnoreCase)) {
+            normalizedDecision = "Settle";
+        } else {
+            errors.Add("decision must be either 'Refund' or 'Settle'.");
+        }
+
+        if (tradeId == Guid.Empty) {
+            errors.Add("tradeId must be a valid non-empty UUID.");
+        }
+
+        if (actorId == Guid.Empty) {
+            errors.Add("Authenticated actor subject must be a valid non-empty UUID.");
+        }
+
+        if (trimmedKey.Length > 128) {
+            errors.Add("Idempotency-Key header must be at most 128 characters.");
+        }
+
+        if (trimmedReason.Length == 0 || trimmedReason.Length > 500) {
+            errors.Add("reason is required and must be between 1 and 500 characters.");
+        }
+
+        if (errors.Count > 0) {
+            return AdminResult<TradeDto>.Failure(
+                AdminErrors.ValidationError("One or more validation errors occurred.", errors.ToArray())
+            );
+        }
+
+        var actorKey = actorId.ToString("D");
+        var resourceScope = $"trade:{tradeId:D}";
+        var fingerprint = ComputeDisputeFingerprint(tradeId, normalizedDecision!, trimmedReason);
+        var operationId = Guid.NewGuid();
+
+        if (trimmedKey.Length > 0) {
+            var prep = await PrepareDisputeResolutionIntentAsync(
+                actorKey,
+                resourceScope,
+                trimmedKey,
+                fingerprint,
+                cancellationToken
+            );
+
+            if (prep.ImmediateResult is not null) {
+                return prep.ImmediateResult;
+            }
+
+            operationId = prep.OperationId;
+        }
+
+        var marketResponse = await _marketplaceClient.ResolveDisputeAsync(
+            tradeId,
+            new InternalResolveDisputeRequest(normalizedDecision!, trimmedReason, actorId, operationId),
+            correlationId,
+            cancellationToken
+        );
+
+        if (marketResponse.Outcome == InternalCallOutcome.Unavailable) {
+            return AdminResult<TradeDto>.Failure(
+                AdminErrors.DependencyUnavailable("Marketplace service is temporarily unavailable. Retry with the same Idempotency-Key.")
+            );
+        }
+
+        if (marketResponse.Outcome == InternalCallOutcome.Success && marketResponse.Value is not null) {
+            if (trimmedKey.Length > 0) {
+                await FinalizeDisputeIdempotencyAsync(
+                    actorKey,
+                    resourceScope,
+                    trimmedKey,
+                    StatusCodes.Status200OK,
+                    JsonSerializer.Serialize(marketResponse.Value, JsonOptions),
+                    cancellationToken
+                );
+            }
+
+            return AdminResult<TradeDto>.Success(marketResponse.Value);
+        }
+
+        var mappedError = MapResolveDisputeError(marketResponse);
+        if (trimmedKey.Length > 0) {
+            await FinalizeDisputeIdempotencyAsync(
+                actorKey,
+                resourceScope,
+                trimmedKey,
+                mappedError.StatusCode,
+                JsonSerializer.Serialize(mappedError, JsonOptions),
+                cancellationToken
+            );
+        }
+
+        return AdminResult<TradeDto>.Failure(mappedError);
     }
 
     public async Task<AdminResult<ModerationResultDto>> ModerateUserAsync(
@@ -268,6 +411,120 @@ public sealed class SupportService : ISupportService {
         );
 
         return AdminResult<ModerationResultDto>.Failure(mappedError);
+    }
+
+    private sealed record DisputePrepResult(
+        AdminResult<TradeDto>? ImmediateResult,
+        Guid OperationId = default
+    );
+
+    private async Task<DisputePrepResult> PrepareDisputeResolutionIntentAsync(
+        string actorKey,
+        string resourceScope,
+        string trimmedKey,
+        string fingerprint,
+        CancellationToken cancellationToken
+    ) {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () => {
+            for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++) {
+                _db.ChangeTracker.Clear();
+
+                await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+                try {
+                    var existingRecord = await _db.HttpIdempotencyRecords
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(
+                            r => r.ActorId == actorKey
+                                && r.Operation == ResolveDisputeOperationName
+                                && r.ResourceScope == resourceScope
+                                && r.IdempotencyKey == trimmedKey,
+                            cancellationToken
+                        );
+
+                    if (existingRecord is not null) {
+                        if (!string.Equals(existingRecord.RequestFingerprint, fingerprint, StringComparison.Ordinal)) {
+                            await transaction.RollbackAsync(cancellationToken);
+                            return new DisputePrepResult(AdminResult<TradeDto>.Failure(AdminErrors.IdempotencyConflict()));
+                        }
+
+                        if (existingRecord.StatusCode == StatusCodes.Status200OK) {
+                            var replayDto = JsonSerializer.Deserialize<TradeDto>(existingRecord.ResponseBody, JsonOptions);
+                            await transaction.CommitAsync(cancellationToken);
+                            return replayDto is not null
+                                ? new DisputePrepResult(AdminResult<TradeDto>.Success(replayDto))
+                                : new DisputePrepResult(AdminResult<TradeDto>.Failure(AdminErrors.InternalError("Stored dispute response could not be read.")));
+                        }
+
+                        if (existingRecord.StatusCode >= 400) {
+                            var replayErr = JsonSerializer.Deserialize<AdminError>(existingRecord.ResponseBody, JsonOptions);
+                            await transaction.CommitAsync(cancellationToken);
+                            return new DisputePrepResult(AdminResult<TradeDto>.Failure(replayErr ?? AdminErrors.InternalError()));
+                        }
+
+                        if (existingRecord.ResourceId.HasValue && existingRecord.ResourceId.Value != Guid.Empty) {
+                            await transaction.CommitAsync(cancellationToken);
+                            return new DisputePrepResult(null, existingRecord.ResourceId.Value);
+                        }
+
+                        await transaction.RollbackAsync(cancellationToken);
+                        return new DisputePrepResult(AdminResult<TradeDto>.Failure(AdminErrors.InternalError("Pending dispute resolution record is corrupted.")));
+                    }
+
+                    var opId = Guid.NewGuid();
+                    _db.HttpIdempotencyRecords.Add(new HttpIdempotencyRecord {
+                        Id = Guid.NewGuid(),
+                        ActorId = actorKey,
+                        Operation = ResolveDisputeOperationName,
+                        ResourceScope = resourceScope,
+                        IdempotencyKey = trimmedKey,
+                        RequestFingerprint = fingerprint,
+                        StatusCode = 0,
+                        ResponseBody = string.Empty,
+                        ResourceId = opId,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    });
+
+                    await _db.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return new DisputePrepResult(null, opId);
+                } catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex) && attempt < MaxConcurrencyRetries) {
+                    await transaction.RollbackAsync(cancellationToken);
+                }
+            }
+
+            return new DisputePrepResult(
+                AdminResult<TradeDto>.Failure(AdminErrors.DependencyUnavailable("Could not prepare dispute resolution due to concurrent updates."))
+            );
+        });
+    }
+
+    private async Task FinalizeDisputeIdempotencyAsync(
+        string actorKey,
+        string resourceScope,
+        string trimmedKey,
+        int httpStatusCode,
+        string responseBody,
+        CancellationToken cancellationToken
+    ) {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () => {
+            _db.ChangeTracker.Clear();
+
+            var record = await _db.HttpIdempotencyRecords.FirstOrDefaultAsync(
+                r => r.ActorId == actorKey
+                    && r.Operation == ResolveDisputeOperationName
+                    && r.ResourceScope == resourceScope
+                    && r.IdempotencyKey == trimmedKey,
+                cancellationToken
+            );
+
+            if (record is not null) {
+                record.StatusCode = httpStatusCode;
+                record.ResponseBody = responseBody;
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+        });
     }
 
     private sealed record ModerationPrepResult(
@@ -430,6 +687,24 @@ public sealed class SupportService : ISupportService {
         });
     }
 
+    private static AdminError MapResolveDisputeError(InternalCallResult<TradeDto> response) {
+        return response.Outcome switch {
+            InternalCallOutcome.NotFound => AdminErrors.TradeNotFound(),
+            InternalCallOutcome.Conflict => AdminErrors.Conflict(
+                response.ErrorCode ?? "INVALID_TRADE_STATE",
+                response.ErrorDetail ?? "Trade is not in a resolvable disputed state."
+            ),
+            InternalCallOutcome.UnprocessableEntity => AdminErrors.UnprocessableEntity(
+                response.ErrorCode ?? "INVALID_DISPUTE_DECISION",
+                response.ErrorDetail ?? "Dispute resolution request could not be processed."
+            ),
+            InternalCallOutcome.BadRequest => AdminErrors.ValidationError(
+                response.ErrorDetail ?? "Invalid dispute resolution payload."
+            ),
+            _ => AdminErrors.DependencyUnavailable("Marketplace service could not complete dispute resolution.")
+        };
+    }
+
     private static AdminError MapAuthModerationError(InternalCallResult<AccessStatusDto> authResponse) {
         return authResponse.Outcome switch {
             InternalCallOutcome.NotFound => AdminErrors.UserNotFound(),
@@ -476,6 +751,12 @@ public sealed class SupportService : ISupportService {
         }
 
         return errors.ToArray();
+    }
+
+    private static string ComputeDisputeFingerprint(Guid tradeId, string decision, string reason) {
+        var canonical = $"{tradeId:D}|{decision}|{reason}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return Convert.ToHexStringLower(hash);
     }
 
     private static string ComputeModerationFingerprint(

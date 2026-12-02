@@ -49,6 +49,40 @@ public sealed class AdminSupportController : ControllerBase {
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 
+    [HttpGet("disputes")]
+    public async Task<IActionResult> GetDisputes(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default
+    ) {
+        var result = await _supportService.GetDisputesAsync(page, pageSize, HttpContext.TraceIdentifier, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
+    }
+
+    [HttpPost("disputes/{tradeId:guid}/resolve")]
+    public async Task<IActionResult> ResolveDispute(
+        [FromRoute] Guid tradeId,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromBody] ResolveDisputeRequest request,
+        CancellationToken cancellationToken = default
+    ) {
+        var sub = User.FindFirstValue("sub");
+        if (!Guid.TryParse(sub, out var actorId) || actorId == Guid.Empty) {
+            return ToProblemResult(AdminErrors.Unauthenticated("Authenticated token is missing a valid user subject."));
+        }
+
+        var result = await _supportService.ResolveDisputeAsync(
+            tradeId,
+            actorId,
+            idempotencyKey,
+            request,
+            HttpContext.TraceIdentifier,
+            cancellationToken
+        );
+
+        return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
+    }
+
     [HttpPatch("users/{userId:guid}/status")]
     public async Task<IActionResult> ModerateUser(
         [FromRoute] Guid userId,

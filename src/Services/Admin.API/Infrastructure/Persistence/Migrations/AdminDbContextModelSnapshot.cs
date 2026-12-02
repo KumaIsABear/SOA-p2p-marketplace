@@ -80,6 +80,9 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("Day")
                         .HasColumnType("date");
 
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("TemplateId")
                         .HasColumnType("uniqueidentifier");
 
@@ -107,9 +110,9 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                     b.Property<long>("Volume")
                         .HasColumnType("bigint");
 
-                    b.HasKey("Day", "TemplateId");
+                    b.HasKey("Day", "GameId", "TemplateId");
 
-                    b.HasIndex("TemplateId", "Day");
+                    b.HasIndex("GameId", "TemplateId", "Day");
 
                     b.ToTable("Market_Daily_Summaries", null, t =>
                         {
@@ -163,17 +166,13 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                     b.ToTable("Moderation_Actions", (string)null);
                 });
 
-            modelBuilder.Entity("Admin.API.Domain.Entities.PricePolicy", b =>
+            modelBuilder.Entity("Admin.API.Domain.Entities.PlatformFeeConfig", b =>
                 {
-                    b.Property<Guid>("TemplateId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int>("BandBasisPoints")
+                    b.Property<int>("ConfigId")
                         .HasColumnType("int");
 
-                    b.Property<long>("BasePrice")
-                        .HasColumnType("bigint");
+                    b.Property<int>("FeeBasisPoints")
+                        .HasColumnType("int");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
@@ -182,19 +181,17 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
-                    b.HasKey("TemplateId");
+                    b.HasKey("ConfigId");
 
-                    b.ToTable("Price_Policies", null, t =>
+                    b.ToTable("Platform_Fee_Configs", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Price_Policies_BandBasisPoints_Range", "[BandBasisPoints] >= 0 AND [BandBasisPoints] <= 9999");
+                            t.HasCheckConstraint("CK_Platform_Fee_Configs_FeeBps_Range", "[FeeBasisPoints] >= 0 AND [FeeBasisPoints] <= 5000");
 
-                            t.HasCheckConstraint("CK_Price_Policies_BasePrice_Positive", "[BasePrice] >= 1");
-
-                            t.HasCheckConstraint("CK_Price_Policies_Version_Positive", "[Version] >= 1");
+                            t.HasCheckConstraint("CK_Platform_Fee_Configs_Version_Positive", "[Version] >= 1");
                         });
                 });
 
-            modelBuilder.Entity("Admin.API.Domain.Entities.PricePolicyAudit", b =>
+            modelBuilder.Entity("Admin.API.Domain.Entities.PlatformFeeConfigAudit", b =>
                 {
                     b.Property<Guid>("AuditId")
                         .ValueGeneratedOnAdd()
@@ -203,31 +200,28 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ActorId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<int>("BandBasisPoints")
+                    b.Property<int>("ConfigId")
                         .HasColumnType("int");
-
-                    b.Property<long>("BasePrice")
-                        .HasColumnType("bigint");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FeeBasisPoints")
+                        .HasColumnType("int");
 
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
-                    b.Property<Guid>("TemplateId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<long>("Version")
                         .HasColumnType("bigint");
 
                     b.HasKey("AuditId");
 
-                    b.HasIndex("TemplateId", "CreatedAt");
+                    b.HasIndex("ConfigId", "Version");
 
-                    b.ToTable("Price_Policy_Audits", (string)null);
+                    b.ToTable("Platform_Fee_Config_Audits", (string)null);
                 });
 
             modelBuilder.Entity("Admin.API.Domain.Entities.TradeFact", b =>
@@ -241,6 +235,9 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
 
                     b.Property<long>("FeeGem")
                         .HasColumnType("bigint");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<long>("GrossGem")
                         .HasColumnType("bigint");
@@ -257,6 +254,8 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TemplateId", "CompletedAt");
 
+                    b.HasIndex("GameId", "TemplateId", "CompletedAt");
+
                     b.ToTable("Trade_Facts", null, t =>
                         {
                             t.HasCheckConstraint("CK_Trade_Facts_FeeGem_NonNegative", "[FeeGem] >= 0");
@@ -267,18 +266,18 @@ namespace Admin.API.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("Admin.API.Domain.Entities.PricePolicyAudit", b =>
+            modelBuilder.Entity("Admin.API.Domain.Entities.PlatformFeeConfigAudit", b =>
                 {
-                    b.HasOne("Admin.API.Domain.Entities.PricePolicy", "Policy")
+                    b.HasOne("Admin.API.Domain.Entities.PlatformFeeConfig", "Config")
                         .WithMany("Audits")
-                        .HasForeignKey("TemplateId")
+                        .HasForeignKey("ConfigId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.Navigation("Policy");
+                    b.Navigation("Config");
                 });
 
-            modelBuilder.Entity("Admin.API.Domain.Entities.PricePolicy", b =>
+            modelBuilder.Entity("Admin.API.Domain.Entities.PlatformFeeConfig", b =>
                 {
                     b.Navigation("Audits");
                 });

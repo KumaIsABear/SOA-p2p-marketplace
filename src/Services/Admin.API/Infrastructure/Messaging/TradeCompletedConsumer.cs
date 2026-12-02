@@ -18,8 +18,9 @@ public sealed class TradeCompletedConsumer : IConsumer<TradeCompletedEvent> {
 
     public async Task Consume(ConsumeContext<TradeCompletedEvent> context) {
         _logger.LogInformation(
-            "Consuming TradeCompletedEvent TradeId={TradeId} TemplateId={TemplateId} CorrelationId={CorrelationId}.",
+            "Consuming TradeCompletedEvent TradeId={TradeId} GameId={GameId} TemplateId={TemplateId} CorrelationId={CorrelationId}.",
             context.Message.TradeId,
+            context.Message.Listing?.GameId,
             context.Message.TemplateId,
             context.Message.CorrelationId
         );

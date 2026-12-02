@@ -7,6 +7,7 @@ public enum InternalCallOutcome {
     NotFound,
     BadRequest,
     Conflict,
+    UnprocessableEntity,
     Unavailable
 }
 
@@ -33,6 +34,9 @@ public interface IWalletInternalClient {
 
 public interface IInventoryInternalClient {
     Task<InternalCallResult<ItemTransferTraceDto>> GetTradeTransferTraceAsync(Guid tradeId, string correlationId, CancellationToken cancellationToken);
+    Task<InternalCallResult<IReadOnlyList<GameDto>>> GetGamesAsync(bool activeOnly, string correlationId, CancellationToken cancellationToken);
+    Task<InternalCallResult<GameDto>> CreateGameAsync(CreateGameRequest request, string correlationId, CancellationToken cancellationToken);
+    Task<InternalCallResult<GameDto>> UpdateGameAsync(Guid gameId, UpdateGameRequest request, string correlationId, CancellationToken cancellationToken);
 }
 
 public interface IMarketplaceInternalClient {
@@ -45,6 +49,18 @@ public interface IMarketplaceInternalClient {
         int pageSize,
         DateTimeOffset? from,
         DateTimeOffset? to,
+        string correlationId,
+        CancellationToken cancellationToken
+    );
+    Task<InternalCallResult<TradePageDto>> GetDisputesAsync(
+        int page,
+        int pageSize,
+        string correlationId,
+        CancellationToken cancellationToken
+    );
+    Task<InternalCallResult<TradeDto>> ResolveDisputeAsync(
+        Guid tradeId,
+        InternalResolveDisputeRequest request,
         string correlationId,
         CancellationToken cancellationToken
     );

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Admin.API.Application.DTOs;
 using Admin.API.Application.Interfaces;
@@ -96,6 +97,47 @@ public sealed class MarketplaceInternalClient : IMarketplaceInternalClient {
         } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
             _logger.LogWarning(ex, "MKT-I02 search call failed for UserId={UserId} (TraceId={TraceId}).", userId, correlationId);
             return new InternalCallResult<TradePageDto>(InternalCallOutcome.Unavailable);
+        }
+    }
+
+    public async Task<InternalCallResult<TradePageDto>> GetDisputesAsync(
+        int page,
+        int pageSize,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        var uri = $"/internal/v1/marketplace/disputes?page={page.ToString(CultureInfo.InvariantCulture)}&pageSize={pageSize.ToString(CultureInfo.InvariantCulture)}";
+        using var message = new HttpRequestMessage(HttpMethod.Get, uri);
+        message.Headers.TryAddWithoutValidation("X-Service-Key", _serviceAuth.OutgoingKey);
+        message.Headers.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+
+        try {
+            using var response = await _httpClient.SendAsync(message, cancellationToken);
+            return await InternalHttpHelper.ReadResponseAsync<TradePageDto>(response, cancellationToken);
+        } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
+            _logger.LogWarning(ex, "Marketplace GetDisputes failed (TraceId={TraceId}).", correlationId);
+            return new InternalCallResult<TradePageDto>(InternalCallOutcome.Unavailable);
+        }
+    }
+
+    public async Task<InternalCallResult<TradeDto>> ResolveDisputeAsync(
+        Guid tradeId,
+        InternalResolveDisputeRequest request,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        using var message = new HttpRequestMessage(HttpMethod.Post, $"/internal/v1/marketplace/trades/{tradeId:D}/resolve-dispute") {
+            Content = JsonContent.Create(request, options: InternalHttpHelper.JsonOptions)
+        };
+        message.Headers.TryAddWithoutValidation("X-Service-Key", _serviceAuth.OutgoingKey);
+        message.Headers.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+
+        try {
+            using var response = await _httpClient.SendAsync(message, cancellationToken);
+            return await InternalHttpHelper.ReadResponseAsync<TradeDto>(response, cancellationToken);
+        } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
+            _logger.LogWarning(ex, "Marketplace ResolveDispute failed for TradeId={TradeId} (TraceId={TraceId}).", tradeId, correlationId);
+            return new InternalCallResult<TradeDto>(InternalCallOutcome.Unavailable);
         }
     }
 }

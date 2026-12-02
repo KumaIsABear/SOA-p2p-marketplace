@@ -8,30 +8,25 @@ using Microsoft.AspNetCore.Mvc;
 namespace Admin.API.Controllers;
 
 [ApiController]
-[Route("api/v1/admin/price-policies")]
+[Route("api/v1/admin/economy")]
 [Authorize(Roles = "PlatformAdmin")]
-public sealed class AdminPricePoliciesController : ControllerBase {
-    private readonly IPricePolicyService _pricePolicyService;
+public sealed class AdminEconomyController : ControllerBase {
+    private readonly IPlatformFeeService _feeService;
 
-    public AdminPricePoliciesController(IPricePolicyService pricePolicyService) {
-        _pricePolicyService = pricePolicyService;
+    public AdminEconomyController(IPlatformFeeService feeService) {
+        _feeService = feeService;
     }
 
-    [HttpGet]
-    public async Task<IActionResult> List(
-        [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 20,
-        CancellationToken cancellationToken = default
-    ) {
-        var result = await _pricePolicyService.ListAsync(page, pageSize, cancellationToken);
+    [HttpGet("fee")]
+    public async Task<IActionResult> GetFee(CancellationToken cancellationToken = default) {
+        var result = await _feeService.GetConfigAsync(cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 
-    [HttpPut("{templateId:guid}")]
-    public async Task<IActionResult> Upsert(
-        [FromRoute] Guid templateId,
+    [HttpPut("fee")]
+    public async Task<IActionResult> UpdateFee(
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
-        [FromBody] PricePolicyRequest request,
+        [FromBody] UpdatePlatformFeeRequest request,
         CancellationToken cancellationToken = default
     ) {
         var sub = User.FindFirstValue("sub");
@@ -39,14 +34,16 @@ public sealed class AdminPricePoliciesController : ControllerBase {
             return ToProblemResult(AdminErrors.Unauthenticated("Authenticated token is missing a valid user subject."));
         }
 
-        var result = await _pricePolicyService.UpsertAsync(
-            templateId,
-            actorId,
-            idempotencyKey ?? string.Empty,
-            request,
-            cancellationToken
-        );
+        var result = await _feeService.UpdateConfigAsync(actorId, idempotencyKey, request, cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
+    }
 
+    [HttpGet("fee/audits")]
+    public async Task<IActionResult> GetFeeAudits(
+        [FromQuery] int limit = 20,
+        CancellationToken cancellationToken = default
+    ) {
+        var result = await _feeService.GetAuditsAsync(limit, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 

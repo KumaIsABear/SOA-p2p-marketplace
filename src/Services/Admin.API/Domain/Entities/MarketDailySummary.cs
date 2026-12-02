@@ -2,6 +2,7 @@ namespace Admin.API.Domain.Entities;
 
 public sealed class MarketDailySummary {
     public DateOnly Day { get; set; }
+    public Guid GameId { get; set; }
     public Guid TemplateId { get; set; }
     public long TradeCount { get; set; }
     public long TotalGrossGem { get; set; }

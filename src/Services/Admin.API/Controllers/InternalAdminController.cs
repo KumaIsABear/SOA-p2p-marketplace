@@ -9,19 +9,16 @@ namespace Admin.API.Controllers;
 [ApiController]
 [Route("internal/v1/admin")]
 public sealed class InternalAdminController : ControllerBase {
-    private readonly IPricePolicyService _pricePolicyService;
+    private readonly IPlatformFeeService _feeService;
 
-    public InternalAdminController(IPricePolicyService pricePolicyService) {
-        _pricePolicyService = pricePolicyService;
+    public InternalAdminController(IPlatformFeeService feeService) {
+        _feeService = feeService;
     }
 
-    [HttpGet("price-policies/{templateId:guid}")]
+    [HttpGet("economy/fee")]
     [RequireServiceCaller("marketplace")]
-    public async Task<IActionResult> GetPricePolicy(
-        [FromRoute] Guid templateId,
-        CancellationToken cancellationToken = default
-    ) {
-        var result = await _pricePolicyService.GetAndRefreshAsync(templateId, cancellationToken);
+    public async Task<IActionResult> GetPlatformFee(CancellationToken cancellationToken = default) {
+        var result = await _feeService.GetAndRefreshSnapshotAsync(cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 

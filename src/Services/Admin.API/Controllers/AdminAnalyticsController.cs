@@ -19,14 +19,16 @@ public sealed class AdminAnalyticsController : ControllerBase {
     [HttpGet]
     public async Task<IActionResult> GetOverview(
         [FromQuery] DateOnly? day = null,
+        [FromQuery] Guid? gameId = null,
         CancellationToken cancellationToken = default
     ) {
-        var result = await _analyticsService.GetOverviewAsync(day, HttpContext.TraceIdentifier, cancellationToken);
+        var result = await _analyticsService.GetOverviewAsync(day, gameId, HttpContext.TraceIdentifier, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 
     [HttpGet("history")]
     public async Task<IActionResult> GetHistory(
+        [FromQuery] Guid? gameId = null,
         [FromQuery] Guid? templateId = null,
         [FromQuery] DateOnly? from = null,
         [FromQuery] DateOnly? to = null,
@@ -34,7 +36,7 @@ public sealed class AdminAnalyticsController : ControllerBase {
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default
     ) {
-        var result = await _analyticsService.GetHistoryAsync(templateId, from, to, page, pageSize, cancellationToken);
+        var result = await _analyticsService.GetHistoryAsync(gameId, templateId, from, to, page, pageSize, cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : ToProblemResult(result.Error!);
     }
 

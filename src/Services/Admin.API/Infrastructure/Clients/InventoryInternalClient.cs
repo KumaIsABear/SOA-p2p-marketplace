@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Admin.API.Application.DTOs;
 using Admin.API.Application.Interfaces;
@@ -36,6 +37,66 @@ public sealed class InventoryInternalClient : IInventoryInternalClient {
         } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
             _logger.LogWarning(ex, "INV-I06 trace call failed for TradeId={TradeId} (TraceId={TraceId}).", tradeId, correlationId);
             return new InternalCallResult<ItemTransferTraceDto>(InternalCallOutcome.Unavailable);
+        }
+    }
+
+    public async Task<InternalCallResult<IReadOnlyList<GameDto>>> GetGamesAsync(
+        bool activeOnly,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        var uri = activeOnly ? "/internal/v1/inventory/games?activeOnly=true" : "/internal/v1/inventory/games";
+        using var message = new HttpRequestMessage(HttpMethod.Get, uri);
+        message.Headers.TryAddWithoutValidation("X-Service-Key", _serviceAuth.OutgoingKey);
+        message.Headers.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+
+        try {
+            using var response = await _httpClient.SendAsync(message, cancellationToken);
+            return await InternalHttpHelper.ReadResponseAsync<IReadOnlyList<GameDto>>(response, cancellationToken);
+        } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
+            _logger.LogWarning(ex, "Inventory GetGames failed (TraceId={TraceId}).", correlationId);
+            return new InternalCallResult<IReadOnlyList<GameDto>>(InternalCallOutcome.Unavailable);
+        }
+    }
+
+    public async Task<InternalCallResult<GameDto>> CreateGameAsync(
+        CreateGameRequest request,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/internal/v1/inventory/games") {
+            Content = JsonContent.Create(request, options: InternalHttpHelper.JsonOptions)
+        };
+        message.Headers.TryAddWithoutValidation("X-Service-Key", _serviceAuth.OutgoingKey);
+        message.Headers.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+
+        try {
+            using var response = await _httpClient.SendAsync(message, cancellationToken);
+            return await InternalHttpHelper.ReadResponseAsync<GameDto>(response, cancellationToken);
+        } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
+            _logger.LogWarning(ex, "Inventory CreateGame failed for GameCode={GameCode} (TraceId={TraceId}).", request.GameCode, correlationId);
+            return new InternalCallResult<GameDto>(InternalCallOutcome.Unavailable);
+        }
+    }
+
+    public async Task<InternalCallResult<GameDto>> UpdateGameAsync(
+        Guid gameId,
+        UpdateGameRequest request,
+        string correlationId,
+        CancellationToken cancellationToken
+    ) {
+        using var message = new HttpRequestMessage(HttpMethod.Patch, $"/internal/v1/inventory/games/{gameId:D}") {
+            Content = JsonContent.Create(request, options: InternalHttpHelper.JsonOptions)
+        };
+        message.Headers.TryAddWithoutValidation("X-Service-Key", _serviceAuth.OutgoingKey);
+        message.Headers.TryAddWithoutValidation("X-Correlation-ID", correlationId);
+
+        try {
+            using var response = await _httpClient.SendAsync(message, cancellationToken);
+            return await InternalHttpHelper.ReadResponseAsync<GameDto>(response, cancellationToken);
+        } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) {
+            _logger.LogWarning(ex, "Inventory UpdateGame failed for GameId={GameId} (TraceId={TraceId}).", gameId, correlationId);
+            return new InternalCallResult<GameDto>(InternalCallOutcome.Unavailable);
         }
     }
 }

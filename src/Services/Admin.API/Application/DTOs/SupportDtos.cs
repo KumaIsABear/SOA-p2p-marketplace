@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Marketplace.Contracts.V1;
 
 namespace Admin.API.Application.DTOs;
 
@@ -53,7 +54,15 @@ public sealed record TradeDto(
     bool RequiresReview,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    DateTimeOffset? CompletedAt
+    DateTimeOffset? CompletedAt,
+    Guid? GameId = null,
+    Guid? WinningBidId = null,
+    DateTimeOffset? ConfirmDeadlineAt = null,
+    DateTimeOffset? ConfirmedAt = null,
+    DateTimeOffset? DisputedAt = null,
+    string? DisputeReason = null,
+    bool HasTransferReceipt = false,
+    bool HasSettlementReceipt = false
 );
 
 public sealed record TradePageDto(
@@ -73,15 +82,21 @@ public sealed record SagaStepDto(
 public sealed record MarketTradeTraceDto(
     TradeDto Trade,
     Guid CorrelationId,
-    IReadOnlyList<SagaStepDto> Steps
+    IReadOnlyList<SagaStepDto> Steps,
+    TransferReceipt? TransferReceipt = null,
+    SettlementReceipt? SettlementReceipt = null
 );
 
 public sealed record FundHoldDto(
-    Guid TradeId,
+    Guid? TradeId,
     Guid BuyerId,
     long Amount,
     string Status,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    Guid? HoldId = null,
+    Guid? ListingId = null,
+    Guid? BidId = null,
+    string? Purpose = null
 );
 
 public sealed record WalletTransactionDto(
@@ -100,7 +115,8 @@ public sealed record WalletTradeTraceDto(
     Guid TradeId,
     FundHoldDto? Hold,
     string SettlementStatus,
-    IReadOnlyList<WalletTransactionDto> Entries
+    IReadOnlyList<WalletTransactionDto> Entries,
+    SettlementReceipt? SettlementReceipt = null
 );
 
 public sealed record ItemTransferTraceDto(
@@ -110,7 +126,12 @@ public sealed record ItemTransferTraceDto(
     Guid BuyerId,
     int Quantity,
     string Status,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    Guid? TransferId = null,
+    Guid? GameId = null,
+    DateTimeOffset? DeliveredAt = null,
+    string? ReceiptSignature = null,
+    TransferReceipt? Receipt = null
 );
 
 public sealed record SupportTradeTraceDto(

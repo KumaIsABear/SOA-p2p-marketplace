@@ -15,6 +15,20 @@ public interface ISupportService {
         string correlationId,
         CancellationToken cancellationToken
     );
+    Task<AdminResult<TradePageDto>> GetDisputesAsync(
+        int page,
+        int pageSize,
+        string correlationId,
+        CancellationToken cancellationToken
+    );
+    Task<AdminResult<TradeDto>> ResolveDisputeAsync(
+        Guid tradeId,
+        Guid actorId,
+        string? idempotencyKey,
+        ResolveDisputeRequest request,
+        string correlationId,
+        CancellationToken cancellationToken
+    );
     Task<AdminResult<ModerationResultDto>> ModerateUserAsync(
         Guid targetUserId,
         Guid actorId,

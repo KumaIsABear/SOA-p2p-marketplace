@@ -1,7 +1,6 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Admin.API.Application.Common;
 using Admin.API.Application.DTOs;
 using Admin.API.Application.Interfaces;
 using Admin.API.Application.Options;
@@ -42,9 +41,9 @@ builder.Services.AddOptions<RedisOptions>()
 builder.Services.AddOptions<EconomyOptions>()
     .Bind(builder.Configuration.GetSection(EconomyOptions.SectionName))
     .Validate(
-        o => o.DefaultBandBps >= PriceBoundsCalculator.MinBandBasisPoints
-            && o.DefaultBandBps <= PriceBoundsCalculator.MaxBandBasisPoints,
-        "Economy:DefaultBandBps must be between 0 and 9999."
+        o => o.DefaultFeeBasisPoints >= PlatformFeeService.MinFeeBasisPoints
+            && o.DefaultFeeBasisPoints <= PlatformFeeService.MaxFeeBasisPoints,
+        "Economy:DefaultFeeBasisPoints must be between 0 and 5000."
     )
     .ValidateOnStart();
 
@@ -81,9 +80,10 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp => {
     return ConnectionMultiplexer.Connect(config);
 });
 
-builder.Services.AddSingleton<IPricePolicyCache, RedisPricePolicyCache>();
+builder.Services.AddSingleton<IPlatformFeeCache, RedisPlatformFeeCache>();
 builder.Services.AddSingleton<IAnalyticsCache, RedisAnalyticsCache>();
-builder.Services.AddScoped<IPricePolicyService, PricePolicyService>();
+builder.Services.AddScoped<IPlatformFeeService, PlatformFeeService>();
+builder.Services.AddScoped<IGameAdminService, GameAdminService>();
 builder.Services.AddScoped<IMarketAnalyticsService, MarketAnalyticsService>();
 builder.Services.AddScoped<ISupportService, SupportService>();
 builder.Services.AddScoped<AdminDbSeeder>();
@@ -256,8 +256,8 @@ static async Task InitializeDatabaseAsync(IServiceProvider services, ILogger log
             var seeder = scope.ServiceProvider.GetRequiredService<AdminDbSeeder>();
             await seeder.SeedAsync(CancellationToken.None);
 
-            var pricePolicyService = scope.ServiceProvider.GetRequiredService<IPricePolicyService>();
-            await pricePolicyService.WarmCacheAsync(CancellationToken.None);
+            var feeService = scope.ServiceProvider.GetRequiredService<IPlatformFeeService>();
+            await feeService.WarmCacheAsync(CancellationToken.None);
             return;
         } catch (Exception ex) when (attempt < maxAttempts) {
             logger.LogWarning(ex, "Admin database initialization attempt {Attempt}/{MaxAttempts} failed. Retrying...", attempt, maxAttempts);
@@ -270,8 +270,8 @@ static async Task InitializeDatabaseAsync(IServiceProvider services, ILogger log
     await finalDb.Database.MigrateAsync();
     var finalSeeder = finalScope.ServiceProvider.GetRequiredService<AdminDbSeeder>();
     await finalSeeder.SeedAsync(CancellationToken.None);
-    var finalPricePolicyService = finalScope.ServiceProvider.GetRequiredService<IPricePolicyService>();
-    await finalPricePolicyService.WarmCacheAsync(CancellationToken.None);
+    var finalFeeService = finalScope.ServiceProvider.GetRequiredService<IPlatformFeeService>();
+    await finalFeeService.WarmCacheAsync(CancellationToken.None);
 }
 
 public partial class Program { }
