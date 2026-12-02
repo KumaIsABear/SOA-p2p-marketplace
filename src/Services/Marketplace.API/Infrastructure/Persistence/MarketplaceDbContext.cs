@@ -9,6 +9,7 @@ public class MarketplaceDbContext : DbContext
     public MarketplaceDbContext(DbContextOptions<MarketplaceDbContext> options) : base(options) { }
 
     public DbSet<Listing> Listings => Set<Listing>();
+    public DbSet<Bid> Bids => Set<Bid>();
     public DbSet<TradeHistory> TradeHistories => Set<TradeHistory>();
     public DbSet<TradeSagaState> SagaStates => Set<TradeSagaState>();
     public DbSet<SagaStep> SagaSteps => Set<SagaStep>();
@@ -23,14 +24,37 @@ public class MarketplaceDbContext : DbContext
             entity.ToTable("Listings");
             entity.HasKey(x => x.ListingId);
 
+            entity.Property(x => x.GameId).IsRequired();
+            entity.Property(x => x.GameCode).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.GameName).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.ExternalItemCode).HasMaxLength(100).IsRequired();
             entity.Property(x => x.ItemName).HasMaxLength(200).IsRequired();
-            entity.Property(x => x.Category).HasMaxLength(100).IsRequired();
-            entity.Property(x => x.Rarity).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ItemMetadataJson).HasDefaultValue("[]").IsRequired();
+            entity.Property(x => x.ListingType).HasConversion<string>().HasMaxLength(32).IsRequired();
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+            entity.Property(x => x.Version).IsConcurrencyToken();
 
             entity.HasIndex(x => new { x.SellerId, x.Status, x.CreatedAt });
             entity.HasIndex(x => new { x.Status, x.UpdatedAt });
+            entity.HasIndex(x => new { x.GameId, x.Status });
+            entity.HasIndex(x => new { x.ListingType, x.Status, x.EndsAt });
             entity.HasIndex(x => x.ItemId);
+        });
+
+        modelBuilder.Entity<Bid>(entity =>
+        {
+            entity.ToTable("Bids");
+            entity.HasKey(x => x.BidId);
+
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+
+            entity.HasOne<Listing>()
+                .WithMany()
+                .HasForeignKey(x => x.ListingId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(x => new { x.ListingId, x.CreatedAt });
+            entity.HasIndex(x => new { x.BidderId, x.Status });
         });
 
         modelBuilder.Entity<TradeHistory>(entity =>
@@ -38,9 +62,11 @@ public class MarketplaceDbContext : DbContext
             entity.ToTable("Trade_Histories");
             entity.HasKey(x => x.TradeId);
 
+            entity.Property(x => x.GameId).IsRequired();
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
             entity.Property(x => x.FailureCode).HasMaxLength(64);
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.DisputeReason).HasMaxLength(500);
 
             entity.HasOne<Listing>()
                 .WithMany()
@@ -49,6 +75,7 @@ public class MarketplaceDbContext : DbContext
 
             entity.HasIndex(x => new { x.BuyerId, x.Status, x.CreatedAt });
             entity.HasIndex(x => new { x.SellerId, x.Status, x.CreatedAt });
+            entity.HasIndex(x => new { x.Status, x.ConfirmDeadlineAt });
             entity.HasIndex(x => new { x.BuyerId, x.IdempotencyKey }).IsUnique();
             entity.HasIndex(x => x.ListingId)
                 .IsUnique()
@@ -60,8 +87,10 @@ public class MarketplaceDbContext : DbContext
             entity.ToTable("Saga_States");
             entity.HasKey(x => x.CorrelationId);
 
+            entity.Property(x => x.GameId).IsRequired();
             entity.Property(x => x.CurrentState).HasMaxLength(64).IsRequired();
             entity.Property(x => x.FailureReason).HasMaxLength(128);
+            entity.Property(x => x.DisputeReason).HasMaxLength(500);
 
             entity.HasOne<TradeHistory>()
                 .WithOne()

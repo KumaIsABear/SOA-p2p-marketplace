@@ -42,9 +42,14 @@ public sealed class TradeQueryService : ITradeQueryService
         if (!ValidSides.Contains(effectiveSide))
             errors.Add("side must be one of: buy, sell, all.");
 
-        var parsedStatus = TradeStatus.Completed;
-        if (!string.IsNullOrWhiteSpace(status) && !Enum.TryParse(status.Trim(), ignoreCase: false, out parsedStatus))
-            errors.Add($"Invalid trade status '{status}'.");
+        TradeStatus? parsedStatus = null;
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status.Trim(), "all", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Enum.TryParse<TradeStatus>(status.Trim(), ignoreCase: true, out var st))
+                parsedStatus = st;
+            else
+                errors.Add($"Invalid trade status '{status}'.");
+        }
 
         if (page < 1)
             errors.Add("page must be at least 1.");
@@ -69,7 +74,8 @@ public sealed class TradeQueryService : ITradeQueryService
             _ => query.Where(x => x.BuyerId == userId || x.SellerId == userId)
         };
 
-        query = query.Where(x => x.Status == parsedStatus);
+        if (parsedStatus.HasValue)
+            query = query.Where(x => x.Status == parsedStatus.Value);
 
         if (from.HasValue)
             query = query.Where(x => x.CreatedAt >= from.Value.ToUniversalTime());
@@ -111,13 +117,15 @@ public sealed class TradeQueryService : ITradeQueryService
             throw new MarketplaceApiException(403, MarketplaceErrorCodes.AccountBanned, "Account is banned.");
     }
 
-    private static TradeDto ToDto(TradeHistory t) => new(
+    public static TradeDto ToDto(TradeHistory t) => new(
         t.TradeId,
         t.ListingId,
+        t.GameId,
         t.BuyerId,
         t.SellerId,
         t.ItemId,
         t.TemplateId,
+        t.WinningBidId,
         t.Quantity,
         t.UnitPrice,
         t.GrossGem,
@@ -126,6 +134,12 @@ public sealed class TradeQueryService : ITradeQueryService
         t.Status,
         t.FailureCode,
         t.RequiresReview,
+        t.ConfirmDeadlineAt,
+        t.ConfirmedAt,
+        t.DisputedAt,
+        t.DisputeReason,
+        !string.IsNullOrEmpty(t.TransferReceiptJson),
+        !string.IsNullOrEmpty(t.SettlementReceiptJson),
         t.CreatedAt,
         t.UpdatedAt,
         t.CompletedAt

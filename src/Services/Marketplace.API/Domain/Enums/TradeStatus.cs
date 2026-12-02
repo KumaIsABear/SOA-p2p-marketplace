@@ -4,6 +4,8 @@ public enum TradeStatus
 {
     HoldingFunds,
     Transferring,
+    AwaitingConfirmation,
+    Disputed,
     Settling,
     Finalizing,
     ReversingItem,

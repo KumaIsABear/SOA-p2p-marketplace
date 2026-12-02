@@ -18,11 +18,12 @@ public static class CatalogProjectionGuard
     public static readonly string[] TerminalStatusNames =
     [
         nameof(ListingStatus.Sold),
-        nameof(ListingStatus.Cancelled)
+        nameof(ListingStatus.Cancelled),
+        nameof(ListingStatus.Expired)
     ];
 
     public static bool IsTerminal(ListingStatus status) =>
-        status is ListingStatus.Sold or ListingStatus.Cancelled;
+        status is ListingStatus.Sold or ListingStatus.Cancelled or ListingStatus.Expired;
 
     public static bool CanApply(CatalogProjectionState? current, ListingSnapshot incoming)
     {

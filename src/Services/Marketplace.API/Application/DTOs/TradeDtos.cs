@@ -1,11 +1,12 @@
 using Marketplace.API.Domain.Enums;
+using Marketplace.Contracts.V1;
 
 namespace Marketplace.API.Application.DTOs;
 
 public sealed record CatalogSearchQuery(
     string? Query,
-    string? Category,
-    string? Rarity,
+    Guid? GameId,
+    ListingType? ListingType,
     long? MinPrice,
     long? MaxPrice,
     string Sort,
@@ -25,10 +26,12 @@ public sealed record TradeHistoryQuery(
 public sealed record TradeDto(
     Guid TradeId,
     Guid ListingId,
+    Guid GameId,
     Guid BuyerId,
     Guid SellerId,
     Guid ItemId,
     Guid TemplateId,
+    Guid? WinningBidId,
     int Quantity,
     long UnitPrice,
     long GrossGem,
@@ -37,6 +40,12 @@ public sealed record TradeDto(
     TradeStatus Status,
     string? FailureCode,
     bool RequiresReview,
+    DateTimeOffset? ConfirmDeadlineAt,
+    DateTimeOffset? ConfirmedAt,
+    DateTimeOffset? DisputedAt,
+    string? DisputeReason,
+    bool HasTransferReceipt,
+    bool HasSettlementReceipt,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     DateTimeOffset? CompletedAt
@@ -57,6 +66,39 @@ public sealed record PurchaseAcceptedDto(
     long FeeGem,
     long SellerNetGem,
     string StatusUrl
+);
+
+public sealed record DisputeTradeRequest(
+    string Reason
+);
+
+public sealed record ResolveDisputeRequest(
+    Guid ActorId,
+    string Resolution,
+    string Reason
+);
+
+public sealed record TradeReceiptDto(
+    Guid TradeId,
+    Guid ListingId,
+    Guid GameId,
+    TradeStatus Status,
+    TransferReceipt? TransferReceipt,
+    SettlementReceipt? SettlementReceipt
+);
+
+public sealed record ReceiptCheckResultDto(
+    bool Present,
+    bool Verified,
+    string Message
+);
+
+public sealed record ReceiptVerificationDto(
+    Guid TradeId,
+    bool AllVerified,
+    ReceiptCheckResultDto InventoryReceipt,
+    ReceiptCheckResultDto WalletReceipt,
+    DateTimeOffset VerifiedAt
 );
 
 public sealed record SagaStepDto(

@@ -15,8 +15,8 @@ public interface ICatalogQueryService
     Task<ListingPageDto> SearchListingsAsync(
         Guid requesterId,
         string? q,
-        string? category,
-        string? rarity,
+        Guid? gameId,
+        string? listingType,
         long? minPrice,
         long? maxPrice,
         string? sort,

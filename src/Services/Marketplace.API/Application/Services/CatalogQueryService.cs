@@ -1,6 +1,7 @@
 using Marketplace.API.Application.Common;
 using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
+using Marketplace.Contracts.V1;
 
 namespace Marketplace.API.Application.Services;
 
@@ -10,7 +11,8 @@ public sealed class CatalogQueryService : ICatalogQueryService
     {
         "newest",
         "priceAsc",
-        "priceDesc"
+        "priceDesc",
+        "endingSoon"
     };
 
     private readonly IAuthStatusClient _authClient;
@@ -25,8 +27,8 @@ public sealed class CatalogQueryService : ICatalogQueryService
     public async Task<ListingPageDto> SearchListingsAsync(
         Guid requesterId,
         string? q,
-        string? category,
-        string? rarity,
+        Guid? gameId,
+        string? listingType,
         long? minPrice,
         long? maxPrice,
         string? sort,
@@ -40,6 +42,15 @@ public sealed class CatalogQueryService : ICatalogQueryService
         if (trimmedQ is not null && trimmedQ.Length > 100)
             errors.Add("q must be at most 100 characters.");
 
+        ListingType? parsedType = null;
+        if (!string.IsNullOrWhiteSpace(listingType))
+        {
+            if (Enum.TryParse<ListingType>(listingType.Trim(), ignoreCase: true, out var lt))
+                parsedType = lt;
+            else
+                errors.Add("listingType must be FixedPrice or Auction.");
+        }
+
         if (minPrice is < 0)
             errors.Add("minPrice must be non-negative.");
 
@@ -51,7 +62,7 @@ public sealed class CatalogQueryService : ICatalogQueryService
 
         var effectiveSort = string.IsNullOrWhiteSpace(sort) ? "newest" : sort.Trim();
         if (!ValidSorts.Contains(effectiveSort))
-            errors.Add("sort must be one of: newest, priceAsc, priceDesc.");
+            errors.Add("sort must be one of: newest, priceAsc, priceDesc, endingSoon.");
 
         if (page < 1)
             errors.Add("page must be at least 1.");
@@ -68,8 +79,8 @@ public sealed class CatalogQueryService : ICatalogQueryService
 
         var query = new CatalogSearchQuery(
             Query: string.IsNullOrEmpty(trimmedQ) ? null : trimmedQ,
-            Category: string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
-            Rarity: string.IsNullOrWhiteSpace(rarity) ? null : rarity.Trim(),
+            GameId: gameId,
+            ListingType: parsedType,
             MinPrice: minPrice,
             MaxPrice: maxPrice,
             Sort: effectiveSort,

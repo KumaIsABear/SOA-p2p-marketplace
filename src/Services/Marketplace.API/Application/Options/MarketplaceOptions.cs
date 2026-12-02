@@ -19,6 +19,8 @@ public sealed class EconomyOptions
     public const string SectionName = "Economy";
     public int FeeBasisPoints { get; init; } = 500;
     public int ListingLockTtlSeconds { get; init; } = 20;
+    public int ConfirmWindowSeconds { get; init; } = 60;
+    public int AuctionPollIntervalSeconds { get; init; } = 5;
 }
 
 public sealed class InternalServicesOptions

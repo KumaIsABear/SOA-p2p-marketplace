@@ -2,17 +2,16 @@ using System.Text.RegularExpressions;
 using Marketplace.API.Application.DTOs;
 using Marketplace.API.Application.Interfaces;
 using Marketplace.API.Application.Options;
+using Marketplace.API.Domain.Services;
 using Marketplace.Contracts.V1;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using Marketplace.API.Domain.Services;
 
 namespace Marketplace.API.Infrastructure.ReadModel;
 
 public sealed class MongoCatalogProjectionStore : ICatalogProjectionStore
 {
-
     private readonly IMongoCollection<CatalogListingDocument> _collection;
     private readonly ILogger<MongoCatalogProjectionStore> _logger;
 
@@ -30,9 +29,10 @@ public sealed class MongoCatalogProjectionStore : ICatalogProjectionStore
         var keys = Builders<CatalogListingDocument>.IndexKeys;
         var models = new List<CreateIndexModel<CatalogListingDocument>>
         {
-            new(keys.Ascending(x => x.Status).Ascending(x => x.UnitPrice).Ascending(x => x.Id)),
+            new(keys.Ascending(x => x.Status).Ascending(x => x.EffectivePrice).Ascending(x => x.Id)),
             new(keys.Ascending(x => x.Status).Descending(x => x.CreatedAt).Descending(x => x.Id)),
-            new(keys.Ascending(x => x.Status).Ascending(x => x.Category).Ascending(x => x.Rarity)),
+            new(keys.Ascending(x => x.Status).Ascending(x => x.GameId).Ascending(x => x.ListingType)),
+            new(keys.Ascending(x => x.Status).Ascending(x => x.ListingType).Ascending(x => x.EndsAt)),
             new(keys.Ascending(x => x.SellerId).Ascending(x => x.Status))
         };
 
@@ -42,6 +42,9 @@ public sealed class MongoCatalogProjectionStore : ICatalogProjectionStore
     public async Task<bool> UpsertAsync(ListingSnapshot snapshot, CancellationToken ct)
     {
         var id = snapshot.ListingId.ToString("D");
+        var effectivePrice = snapshot.ListingType == ListingType.Auction
+            ? (snapshot.CurrentHighestBid ?? snapshot.StartingPrice)
+            : snapshot.UnitPrice;
 
         var filter = Builders<CatalogListingDocument>.Filter.And(
             Builders<CatalogListingDocument>.Filter.Eq(x => x.Id, id),
@@ -54,14 +57,25 @@ public sealed class MongoCatalogProjectionStore : ICatalogProjectionStore
             .Set(x => x.Version, snapshot.Version)
             .Set(x => x.Status, snapshot.Status.ToString())
             .Set(x => x.SellerId, snapshot.SellerId.ToString("D"))
+            .Set(x => x.GameId, snapshot.GameId.ToString("D"))
+            .Set(x => x.GameCode, snapshot.GameCode)
+            .Set(x => x.GameName, snapshot.GameName)
             .Set(x => x.ItemId, snapshot.ItemId.ToString("D"))
             .Set(x => x.TemplateId, snapshot.TemplateId.ToString("D"))
+            .Set(x => x.ExternalItemCode, snapshot.ExternalItemCode)
             .Set(x => x.ItemName, snapshot.ItemName)
-            .Set(x => x.Category, snapshot.Category)
-            .Set(x => x.Rarity, snapshot.Rarity)
+            .Set(x => x.ItemMetadataJson, snapshot.ItemMetadataJson)
             .Set(x => x.Quantity, snapshot.Quantity)
+            .Set(x => x.ListingType, snapshot.ListingType.ToString())
             .Set(x => x.UnitPrice, snapshot.UnitPrice)
             .Set(x => x.GrossGem, snapshot.GrossGem)
+            .Set(x => x.StartingPrice, snapshot.StartingPrice)
+            .Set(x => x.MinBidIncrement, snapshot.MinBidIncrement)
+            .Set(x => x.CurrentHighestBid, snapshot.CurrentHighestBid)
+            .Set(x => x.HighestBidderId, snapshot.HighestBidderId?.ToString("D"))
+            .Set(x => x.BidCount, snapshot.BidCount)
+            .Set(x => x.EffectivePrice, effectivePrice)
+            .Set(x => x.EndsAt, snapshot.EndsAt?.UtcDateTime)
             .Set(x => x.CreatedAt, snapshot.CreatedAt.UtcDateTime)
             .Set(x => x.UpdatedAt, snapshot.UpdatedAt.UtcDateTime);
 
@@ -102,25 +116,26 @@ public sealed class MongoCatalogProjectionStore : ICatalogProjectionStore
             filters.Add(fb.Regex(x => x.ItemName, new BsonRegularExpression(escaped, "i")));
         }
 
-        if (!string.IsNullOrEmpty(query.Category))
-            filters.Add(fb.Eq(x => x.Category, query.Category));
+        if (query.GameId.HasValue)
+            filters.Add(fb.Eq(x => x.GameId, query.GameId.Value.ToString("D")));
 
-        if (!string.IsNullOrEmpty(query.Rarity))
-            filters.Add(fb.Eq(x => x.Rarity, query.Rarity));
+        if (query.ListingType.HasValue)
+            filters.Add(fb.Eq(x => x.ListingType, query.ListingType.Value.ToString()));
 
         if (query.MinPrice.HasValue)
-            filters.Add(fb.Gte(x => x.UnitPrice, query.MinPrice.Value));
+            filters.Add(fb.Gte(x => x.EffectivePrice, query.MinPrice.Value));
 
         if (query.MaxPrice.HasValue)
-            filters.Add(fb.Lte(x => x.UnitPrice, query.MaxPrice.Value));
+            filters.Add(fb.Lte(x => x.EffectivePrice, query.MaxPrice.Value));
 
         var combinedFilter = fb.And(filters);
 
         var sb = Builders<CatalogListingDocument>.Sort;
         var sortDef = query.Sort switch
         {
-            "priceAsc" => sb.Ascending(x => x.UnitPrice).Ascending(x => x.Id),
-            "priceDesc" => sb.Descending(x => x.UnitPrice).Descending(x => x.Id),
+            "priceAsc" => sb.Ascending(x => x.EffectivePrice).Ascending(x => x.Id),
+            "priceDesc" => sb.Descending(x => x.EffectivePrice).Descending(x => x.Id),
+            "endingSoon" => sb.Ascending(x => x.EndsAt).Ascending(x => x.Id),
             _ => sb.Descending(x => x.CreatedAt).Descending(x => x.Id)
         };
 
