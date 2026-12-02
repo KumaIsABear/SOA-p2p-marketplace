@@ -469,6 +469,8 @@ services:
       Cors__AllowedOrigins__1: "http://127.0.0.1:5500"
       Cors__AllowedOrigins__2: "http://localhost:8080"
       Cors__AllowedOrigins__3: "http://127.0.0.1:8080"
+      Cors__AllowedOrigins__4: "http://localhost:8090"
+      Cors__AllowedOrigins__5: "http://127.0.0.1:8090"
     networks:
       - marketplace-network
     healthcheck:
@@ -479,6 +481,20 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+  swagger-ui:
+    image: swaggerapi/swagger-ui:v5.17.14
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${SWAGGER_PORT:-8090}:8080"
+    environment:
+      SWAGGER_JSON: "/spec/marketplace-openapi.yaml"
+      TRY_IT_OUT_ENABLED: "true"
+    volumes:
+      - ./docs/03-Contracts/marketplace-openapi.yaml:/spec/marketplace-openapi.yaml:ro
+    networks:
+      - marketplace-network
 
   prometheus:
     image: prom/prometheus:v2.55.1

@@ -24,13 +24,6 @@
   --info: #2563eb;
   --info-soft: #eff6ff;
 
-  /* Rarity palette (high contrast on white) */
-  --rarity-legendary: #b45309;
-  --rarity-epic: #7e22ce;
-  --rarity-rare: #0369a1;
-  --rarity-uncommon: #047857;
-  --rarity-common: #475569;
-
   --radius: 10px;
   --radius-sm: 6px;
   --shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
@@ -526,12 +519,10 @@ input:focus, select:focus, textarea:focus {
 .badge-danger { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
 .badge-purple { background: #faf5ff; color: #7e22ce; border-color: #e9d5ff; }
 
-/* Rarity badges */
-.rarity-legendary { background: #fffbeb; color: var(--rarity-legendary); border-color: #fcd34d; }
-.rarity-epic { background: #faf5ff; color: var(--rarity-epic); border-color: #d8b4fe; }
-.rarity-rare { background: #f0f9ff; color: var(--rarity-rare); border-color: #7dd3fc; }
-.rarity-uncommon { background: #ecfdf5; color: var(--rarity-uncommon); border-color: #6ee7b7; }
-.rarity-common { background: #f1f5f9; color: var(--rarity-common); border-color: #cbd5e1; }
+/* Game badges */
+.badge-game-chrono { background: #ecfeff; color: #0e7490; border-color: #a5f3fc; }
+.badge-game-aether { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
+.badge-game-default { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
 
 /* Alerts & Info Boxes */
 .alert {
@@ -690,11 +681,9 @@ input:focus, select:focus, textarea:focus {
   gap: 10px;
 }
 
-.item-card.rarity-border-legendary { border-top: 3px solid #d97706; }
-.item-card.rarity-border-epic { border-top: 3px solid #9333ea; }
-.item-card.rarity-border-rare { border-top: 3px solid #0284c7; }
-.item-card.rarity-border-uncommon { border-top: 3px solid #059669; }
-.item-card.rarity-border-common { border-top: 3px solid #94a3b8; }
+.item-card.listing-type-auction { border-top: 3px solid #7e22ce; }
+.item-card.listing-type-fixed { border-top: 3px solid #0284c7; }
+.item-card.item-non-tradable { border-top: 3px solid #dc2626; background: #fffafa; }
 
 .item-card-top {
   display: flex;
@@ -1261,4 +1250,374 @@ input[type="date"]:focus {
   font-size: 11px;
   color: var(--text-2);
   margin-bottom: 3px;
+}
+
+/* --- T11 Additions: Multi-Game, Auction Countdown, Escrow, Steam Inspect --- */
+.game-group-section {
+  margin-top: 16px;
+}
+
+.game-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.game-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text-0);
+}
+
+.game-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.game-cap-card {
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+/* Auction Countdown Pill */
+.countdown-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown-pill.urgent {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+.countdown-pill.expired {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.bid-inline-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.bid-inline-form input[type="number"] {
+  flex: 1;
+  min-width: 90px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.preset-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* Escrow Stepper Extensions */
+.saga-step.awaiting {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+  box-shadow: 0 0 0 1px #f59e0b;
+}
+
+.saga-step.disputed {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+  box-shadow: 0 0 0 1px #ef4444;
+}
+
+.receipt-check-note {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Steam / RPG Dark-Theme Inspect Modal */
+.modal-dialog.modal-steam-inspect {
+  background: #171a21;
+  border-color: #2a475e;
+  color: #c7d5e0;
+}
+
+.modal-dialog.modal-steam-inspect .modal-header {
+  background: #1b2838;
+  border-bottom-color: #2a475e;
+  color: #ffffff;
+}
+
+.modal-dialog.modal-steam-inspect .modal-header .btn-ghost {
+  color: #c7d5e0;
+}
+
+.modal-dialog.modal-steam-inspect .modal-header .btn-ghost:hover {
+  background: rgba(102, 192, 244, 0.15);
+  color: #ffffff;
+}
+
+.modal-dialog.modal-steam-inspect .modal-body {
+  background: linear-gradient(180deg, #1b2838 0%, #171a21 100%);
+}
+
+.inspect-steam-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inspect-hero {
+  background: rgba(16, 24, 34, 0.85);
+  border: 1px solid #2a475e;
+  border-left: 4px solid #66c0f4;
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+}
+
+.inspect-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.inspect-item-title {
+  font-size: 19px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.2px;
+}
+
+.inspect-template-sub {
+  font-size: 12px;
+  color: #8f98a0;
+  margin-top: 2px;
+}
+
+.inspect-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inspect-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.inspect-pill-game {
+  background: rgba(102, 192, 244, 0.16);
+  color: #66c0f4;
+  border-color: rgba(102, 192, 244, 0.4);
+}
+
+.inspect-pill-tradable {
+  background: rgba(74, 222, 128, 0.14);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.inspect-pill-soulbound {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.inspect-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #8f98a0;
+}
+
+.inspect-code-tag code {
+  color: #66c0f4;
+  background: rgba(102, 192, 244, 0.1);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.inspect-section-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #66c0f4;
+}
+
+.inspect-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+}
+
+.inspect-stat-tile {
+  background: rgba(27, 40, 56, 0.9);
+  border: 1px solid #2a475e;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.inspect-stat-key {
+  font-size: 11px;
+  color: #8f98a0;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 4px;
+}
+
+.inspect-stat-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  word-break: break-word;
+}
+
+.inspect-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.inspect-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(102, 192, 244, 0.14);
+  border: 1px solid rgba(102, 192, 244, 0.35);
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.inspect-chip-ok {
+  background: rgba(74, 222, 128, 0.16);
+  border-color: rgba(74, 222, 128, 0.38);
+  color: #4ade80;
+}
+
+.inspect-chip-muted {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #94a3b8;
+}
+
+.inspect-val-muted {
+  color: #64748b;
+}
+
+.inspect-inline-json {
+  font-size: 11px;
+  color: #93c5fd;
+}
+
+.inspect-raw-warn {
+  color: #fbbf24;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.inspect-empty {
+  padding: 16px;
+  text-align: center;
+  color: #8f98a0;
+  background: rgba(16, 24, 34, 0.6);
+  border: 1px dashed #2a475e;
+  border-radius: var(--radius-sm);
+}
+
+.inspect-raw-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #8f98a0;
+  user-select: none;
+}
+
+.inspect-raw-box {
+  margin: 8px 0 0;
+  padding: 10px;
+  background: #0e141b;
+  border: 1px solid #2a475e;
+  border-radius: var(--radius-sm);
+  color: #93c5fd;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inspect-footer-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modal-dialog.modal-steam-inspect .id-chip {
+  background: #0e141b;
+  border-color: #2a475e;
+  color: #c7d5e0;
+}
+
+.modal-dialog.modal-steam-inspect .id-chip-copy {
+  color: #66c0f4;
+}
+
+.inspect-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid #2a475e;
+}
+
+.modal-dialog.modal-steam-inspect .btn-secondary {
+  background: #2a475e;
+  border-color: #3d6484;
+  color: #ffffff;
+}
+
+.modal-dialog.modal-steam-inspect .btn-secondary:hover {
+  background: #365975;
 }

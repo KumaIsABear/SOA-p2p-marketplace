@@ -1,29 +1,41 @@
 import {
+  DTO_MAPPERS,
   ENDPOINTS,
   apiRequest,
   closeModal,
   escapeHtml,
+  fetchGamesCatalog,
   formatGem,
+  gameBadge,
+  getCachedGames,
   getSession,
   newUuid,
+  openInspectModal,
   openModal,
   problemMessage,
-  rarityClass,
   renderIdChip,
   showToast,
   statusBadge,
 } from "./api.js";
 
-function computeListingFeeBigInt(unitPriceStr, quantityNum) {
+function computeEstimateFeeBigInt(grossVal) {
   try {
-    const unit = BigInt(String(unitPriceStr || "0").replace(/[^\d]/g, "") || "0");
-    const qty = BigInt(Math.max(1, Number(quantityNum || 1)));
-    const gross = unit * qty;
-    const fee = (gross * 500n) / 10000n; // feeBps = 500 (5%)
+    const gross = BigInt(String(grossVal || "0").replace(/[^\d]/g, "") || "0");
+    const fee = (gross * 500n) / 10000n; // ước tính theo mức mặc định 500 bps (5%), server tính theo cấu hình TaxBurn hiện hành
     const net = gross - fee;
     return { gross, fee, net };
   } catch {
     return { gross: 0n, fee: 0n, net: 0n };
+  }
+}
+
+function getMetadataDisplayName(item) {
+  try {
+    if (!item?.itemMetadataJson) return "";
+    const parsed = JSON.parse(item.itemMetadataJson);
+    return typeof parsed?.displayName === "string" ? parsed.displayName : "";
+  } catch {
+    return "";
   }
 }
 
@@ -32,27 +44,33 @@ export function createInventoryModule(appCtx) {
 
   const state = {
     items: [],
+    gamesSummary: [],
     usedSlots: 0,
     capacity: 20,
     search: "",
-    rarityFilter: "",
+    gameFilter: "",
   };
 
   async function loadInventory() {
     if (!getSession().isAuthenticated) {
       state.items = [];
+      state.gamesSummary = [];
       render();
       return;
     }
-    const res = await apiRequest(ENDPOINTS.inventoryMe);
+
+    await fetchGamesCatalog();
+    const res = await apiRequest(ENDPOINTS.inventoryMe, {
+      query: state.gameFilter ? { gameId: state.gameFilter } : undefined,
+    });
     if (!res.ok) {
       showToast("Không tải được Kho đồ (INV-01)", problemMessage(res), "danger");
       render();
       return;
     }
     const d = res.data || {};
-    // InventoryViewDto: { userId, capacity, usedSlots, items } — usedSlots đã bao gồm ReservedSlots
-    state.items = Array.isArray(d.items) ? d.items : [];
+    state.items = Array.isArray(d.items) ? d.items.map(DTO_MAPPERS.fromInventoryItemDto) : [];
+    state.gamesSummary = Array.isArray(d.games) ? d.games : [];
     state.usedSlots = Number(d.usedSlots ?? state.items.length);
     state.capacity = Number(d.capacity ?? 20);
     render();
@@ -61,25 +79,30 @@ export function createInventoryModule(appCtx) {
   function openCreateListingModal(item) {
     const itemId = item.itemId;
     const quantity = Number(item.quantity ?? 1);
+    const metaTitle = getMetadataDisplayName(item);
     let currentKey = newUuid();
     let pendingPollTimer = null;
-    let activePolicy = null;
 
     const modalBody = openModal(
-      `Đăng bán vật phẩm (MKT-01) — ${item.name}`,
+      `Đăng bán vật phẩm (MKT-01) — ${metaTitle || item.name}`,
       `
-      <div class="alert alert-info">
-        <strong>Vật phẩm:</strong> ${escapeHtml(item.name)} (x${escapeHtml(quantity)})
-        <span class="badge rarity-${rarityClass(item.rarity)}" style="margin-left:6px;">${escapeHtml(item.rarity)}</span>
-        <span class="badge badge-muted" style="margin-left:4px;">${escapeHtml(item.category)}</span>
+      <div class="alert ${item.tradable ? "alert-info" : "alert-warning"}">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+          <strong>${escapeHtml(metaTitle || item.name)}</strong>
+          <span class="mono">(×${escapeHtml(quantity)})</span>
+          ${gameBadge(item.gameName, item.gameCode)}
+          ${item.externalItemCode ? `<span class="badge badge-muted mono">${escapeHtml(item.externalItemCode)}</span>` : ""}
+          ${item.tradable ? `<span class="badge badge-success">Tradable</span>` : `<span class="badge badge-danger">Soulbound (Non-Tradable)</span>`}
+        </div>
+        ${
+          !item.tradable
+            ? `<div style="margin-top:6px;font-size:12px;">⚠ Vật phẩm này có <code>tradable = false</code>. Bạn vẫn có thể bấm gửi để kiểm chứng backend chặn đúng quy tắc (<code>422 ITEM_NOT_TRADABLE</code>).</div>`
+            : ""
+        }
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">
           ${renderIdChip(itemId, "itemId")}
           ${renderIdChip(item.templateId, "templateId")}
         </div>
-      </div>
-
-      <div id="pricePolicyBox" class="fee-preview">
-        <div class="text-muted"><span class="spinner"></span> Đang tải biên độ giá hiện hành...</div>
       </div>
 
       <form id="createListingForm">
@@ -90,28 +113,65 @@ export function createInventoryModule(appCtx) {
         </div>
 
         <div class="form-row">
+          <div class="form-group">
+            <label for="listTypeSelect">Loại tin đăng (listingType)</label>
+            <select id="listTypeSelect">
+              <option value="FixedPrice" selected>FixedPrice — Bán giá cố định</option>
+              <option value="Auction">Auction — Đấu giá thời gian thực</option>
+            </select>
+          </div>
           <div class="form-group" style="max-width:150px;">
             <label for="listQuantity">Số lượng (quantity)</label>
-            <input id="listQuantity" type="number" min="1" step="1" required value="${escapeHtml(quantity)}" readonly title="Quy tắc MVP: đăng bán nguyên stack" />
+            <input id="listQuantity" type="number" min="1" step="1" required value="${escapeHtml(quantity)}" readonly title="Đăng bán trọn stack" />
           </div>
+        </div>
+
+        <!-- FixedPrice Fields -->
+        <div id="fixedPriceFields" class="form-row">
           <div class="form-group">
-            <label for="listUnitPrice">Đơn giá — unitPrice (Gem / 1 item)</label>
-            <input id="listUnitPrice" type="number" min="1" step="1" required value="" placeholder="Đang tải giá gợi ý..." />
-            <div id="priceRangeHint" style="font-size:12px;"></div>
+            <label for="listUnitPrice">Đơn giá bán — unitPrice (Gem / 1 item, tối thiểu 1 Gem)</label>
+            <input id="listUnitPrice" type="number" min="1" step="1" value="500" placeholder="Nhập giá bán ≥ 1 Gem..." />
+          </div>
+        </div>
+
+        <!-- Auction Fields -->
+        <div id="auctionFields" class="hidden">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="listStartingPrice">Giá khởi điểm — startingPrice (Gem, ≥ 1)</label>
+              <input id="listStartingPrice" type="number" min="1" step="1" value="500" placeholder="≥ 1 Gem" />
+            </div>
+            <div class="form-group">
+              <label for="listMinBidIncrement">Bước giá tối thiểu — minBidIncrement (Gem, ≥ 1)</label>
+              <input id="listMinBidIncrement" type="number" min="1" step="1" value="50" placeholder="≥ 1 Gem" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="listDurationSeconds">Thời lượng phiên đấu giá — durationSeconds (giây, ≥ 15)</label>
+              <input id="listDurationSeconds" type="number" min="15" max="604800" step="1" value="60" />
+              <div class="preset-group">
+                <span class="text-muted" style="font-size:11.5px;align-self:center;">Preset demo nhanh:</span>
+                <button type="button" class="btn btn-xs btn-secondary" data-duration-preset="30">⏱ 30 giây</button>
+                <button type="button" class="btn btn-xs btn-secondary" data-duration-preset="60">⏱ 60 giây</button>
+                <button type="button" class="btn btn-xs btn-secondary" data-duration-preset="120">⏱ 120 giây</button>
+              </div>
+            </div>
           </div>
         </div>
 
         <div class="fee-preview">
           <div class="fee-preview-row">
-            <span class="text-muted">Tổng giá trị (grossGem = unitPrice × quantity):</span>
+            <span id="previewGrossLabel" class="text-muted">Tổng giá trị (grossGem = unitPrice × quantity):</span>
             <span id="previewGross" class="mono">0 Gem</span>
           </div>
           <div class="fee-preview-row">
-            <span class="text-muted">Phí sàn 5% (feeGem — TaxBurn):</span>
+            <span class="text-muted">Phí sàn dự kiến (TaxBurn, mặc định 5% — áp dụng % hiện hành từ PlatformAdmin):</span>
             <span id="previewFee" class="mono text-warning">-0 Gem</span>
           </div>
           <div class="fee-preview-row total">
-            <span>Người bán thực nhận (sellerNetGem):</span>
+            <span>Người bán thực nhận dự kiến (sellerNetGem):</span>
             <span id="previewNet" class="mono">0 Gem</span>
           </div>
         </div>
@@ -136,90 +196,56 @@ export function createInventoryModule(appCtx) {
 
     if (!modalBody) return;
 
-    const priceInput = modalBody.querySelector("#listUnitPrice");
+    const typeSelect = modalBody.querySelector("#listTypeSelect");
+    const fixedFields = modalBody.querySelector("#fixedPriceFields");
+    const auctionFields = modalBody.querySelector("#auctionFields");
+    const unitPriceInput = modalBody.querySelector("#listUnitPrice");
+    const startingPriceInput = modalBody.querySelector("#listStartingPrice");
+    const minIncInput = modalBody.querySelector("#listMinBidIncrement");
+    const durationInput = modalBody.querySelector("#listDurationSeconds");
     const qtyInput = modalBody.querySelector("#listQuantity");
-    const policyBox = modalBody.querySelector("#pricePolicyBox");
-    const rangeHint = modalBody.querySelector("#priceRangeHint");
-
-    const updateRangeHint = () => {
-      if (!activePolicy || !rangeHint) return;
-      const val = Number(priceInput.value);
-      if (!Number.isInteger(val) || val < 1) {
-        rangeHint.innerHTML = "";
-        return;
-      }
-      if (val < activePolicy.minUnitPrice || val > activePolicy.maxUnitPrice) {
-        rangeHint.innerHTML = `<span class="text-warning">⚠ Ngoài biên độ [${formatGem(activePolicy.minUnitPrice)} – ${formatGem(activePolicy.maxUnitPrice)}] Gem (bấm Đăng bán để test 422 PRICE_OUT_OF_BOUNDS).</span>`;
-      } else {
-        rangeHint.innerHTML = `<span class="text-success">✓ Đơn giá hợp lệ trong biên độ cho phép.</span>`;
-      }
-    };
+    const grossLabel = modalBody.querySelector("#previewGrossLabel");
 
     const updateFeePreview = () => {
-      const { gross, fee, net } = computeListingFeeBigInt(priceInput.value, qtyInput.value);
+      const isAuction = typeSelect.value === "Auction";
+      const qty = Math.max(1, Number(qtyInput.value || 1));
+      let grossNum = 0n;
+      try {
+        if (isAuction) {
+          grossNum = BigInt(String(startingPriceInput.value || "0").replace(/[^\d]/g, "") || "0");
+          grossLabel.textContent = "Giá khởi điểm cả lô (startingPrice):";
+        } else {
+          const unit = BigInt(String(unitPriceInput.value || "0").replace(/[^\d]/g, "") || "0");
+          grossNum = unit * BigInt(qty);
+          grossLabel.textContent = "Tổng giá trị (grossGem = unitPrice × quantity):";
+        }
+      } catch {
+        grossNum = 0n;
+      }
+      const { gross, fee, net } = computeEstimateFeeBigInt(grossNum.toString());
       modalBody.querySelector("#previewGross").textContent = `${formatGem(gross)} Gem`;
       modalBody.querySelector("#previewFee").textContent = `-${formatGem(fee)} Gem`;
       modalBody.querySelector("#previewNet").textContent = `${formatGem(net)} Gem`;
-      updateRangeHint();
     };
 
-    priceInput.addEventListener("input", updateFeePreview);
-
-    const loadPolicy = async () => {
-      const res = await apiRequest(ENDPOINTS.pricePolicy(item.templateId));
-      if (!modalBody.isConnected) return;
-
-      if (!res.ok || !res.data) {
-        policyBox.innerHTML = `<div class="text-warning">Không tải được biên độ giá (${escapeHtml(problemMessage(res))}). Tạm dùng giá mặc định 1.000 Gem.</div>`;
-        if (!priceInput.value) {
-          priceInput.value = "1000";
-          updateFeePreview();
-        }
-        return;
-      }
-
-      activePolicy = res.data;
-      const pct = (Number(activePolicy.bandBasisPoints || 0) / 100).toFixed(2);
-      const suggestedPrice = activePolicy.referencePrice ?? activePolicy.basePrice ?? 1000;
-
-      policyBox.innerHTML = `
-        <div class="fee-preview-row">
-          <span class="text-muted">Biên độ giá (v${escapeHtml(activePolicy.version)} • ±${escapeHtml(pct)}%):</span>
-          <span class="mono">
-            <strong class="text-warning">${formatGem(activePolicy.minUnitPrice)}</strong>
-            <span class="text-muted"> — </span>
-            <strong class="text-accent">${formatGem(activePolicy.basePrice)}</strong>
-            ${
-              activePolicy.referencePrice !== activePolicy.basePrice
-                ? ` <span class="text-muted">(Ref: ${formatGem(activePolicy.referencePrice)})</span>`
-                : ""
-            }
-            <span class="text-muted"> — </span>
-            <strong class="text-warning">${formatGem(activePolicy.maxUnitPrice)}</strong>
-            <span class="text-muted"> Gem</span>
-          </span>
-        </div>
-        <div class="fee-preview-row" style="margin-top:4px;gap:6px;justify-content:flex-end;">
-          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(activePolicy.minUnitPrice)}">Min (${formatGem(activePolicy.minUnitPrice)})</button>
-          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(suggestedPrice)}">${activePolicy.referencePrice !== activePolicy.basePrice ? "Ref" : "Base"} (${formatGem(suggestedPrice)})</button>
-          <button type="button" class="btn btn-xs btn-secondary" data-fill-price="${escapeHtml(activePolicy.maxUnitPrice)}">Max (${formatGem(activePolicy.maxUnitPrice)})</button>
-        </div>
-      `;
-
-      policyBox.querySelectorAll("[data-fill-price]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          priceInput.value = btn.dataset.fillPrice;
-          updateFeePreview();
-        });
-      });
-
-      if (!priceInput.value) {
-        priceInput.value = String(suggestedPrice);
-      }
+    const syncTypeVisibility = () => {
+      const isAuction = typeSelect.value === "Auction";
+      fixedFields.classList.toggle("hidden", isAuction);
+      auctionFields.classList.toggle("hidden", !isAuction);
       updateFeePreview();
     };
 
-    loadPolicy();
+    typeSelect.addEventListener("change", syncTypeVisibility);
+    unitPriceInput.addEventListener("input", updateFeePreview);
+    startingPriceInput.addEventListener("input", updateFeePreview);
+
+    modalBody.querySelectorAll("[data-duration-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        durationInput.value = btn.dataset.durationPreset;
+      });
+    });
+
+    syncTypeVisibility();
 
     modalBody.querySelector("#btnNewListIdem")?.addEventListener("click", () => {
       currentKey = newUuid();
@@ -233,24 +259,63 @@ export function createInventoryModule(appCtx) {
       const submitBtn = modalBody.querySelector("#btnSubmitListing");
       const statusBox = modalBody.querySelector("#pendingLockStatus");
       const idemKey = modalBody.querySelector("#listIdemKey").value.trim() || newUuid();
-      const unitPrice = Number(priceInput.value);
+      const listingType = typeSelect.value;
       const qty = Number(qtyInput.value);
 
-      if (!Number.isInteger(unitPrice) || unitPrice <= 0) {
-        showToast("Đơn giá không hợp lệ", "Vui lòng nhập số nguyên Gem lớn hơn 0.", "warning");
-        return;
+      let payload;
+      if (listingType === "Auction") {
+        const startingPrice = Number(startingPriceInput.value);
+        const minBidIncrement = Number(minIncInput.value);
+        const durationSeconds = Number(durationInput.value);
+
+        if (!Number.isInteger(startingPrice) || startingPrice < 1) {
+          showToast("Giá khởi điểm không hợp lệ", "Vui lòng nhập số nguyên ≥ 1 Gem.", "warning");
+          return;
+        }
+        if (!Number.isInteger(minBidIncrement) || minBidIncrement < 1) {
+          showToast("Bước giá không hợp lệ", "Bước giá tối thiểu phải là số nguyên ≥ 1 Gem.", "warning");
+          return;
+        }
+        if (!Number.isInteger(durationSeconds) || durationSeconds < 15) {
+          showToast("Thời lượng không hợp lệ", "Thời lượng đấu giá tối thiểu 15 giây (khuyến nghị 30s hoặc 60s).", "warning");
+          return;
+        }
+
+        payload = DTO_MAPPERS.toCreateListingRequest({
+          itemId,
+          quantity: qty,
+          listingType: "Auction",
+          startingPrice,
+          minBidIncrement,
+          durationSeconds,
+        });
+      } else {
+        const unitPrice = Number(unitPriceInput.value);
+        if (!Number.isInteger(unitPrice) || unitPrice < 1) {
+          showToast("Đơn giá không hợp lệ", "Vui lòng nhập số nguyên ≥ 1 Gem.", "warning");
+          return;
+        }
+
+        payload = DTO_MAPPERS.toCreateListingRequest({
+          itemId,
+          quantity: qty,
+          listingType: "FixedPrice",
+          unitPrice,
+        });
       }
 
       submitBtn.disabled = true;
       const res = await apiRequest(ENDPOINTS.listings, {
         method: "POST",
         idempotencyKey: idemKey,
-        body: { itemId, quantity: qty, unitPrice },
+        body: payload,
       });
 
       if (!res.ok) {
         submitBtn.disabled = false;
         showToast("Đăng bán thất bại (MKT-01)", problemMessage(res), "danger");
+        statusBox.className = "alert alert-danger";
+        statusBox.textContent = problemMessage(res);
         return;
       }
 
@@ -270,7 +335,7 @@ export function createInventoryModule(appCtx) {
             if (check.ok && st === "Active") {
               clearInterval(pendingPollTimer);
               pendingPollTimer = null;
-              showToast("Đăng bán thành công", `Tin ${listingId} đã Active.`, "success");
+              showToast("Đăng bán thành công", `Tin ${listingId} (${listingType}) đã Active.`, "success");
               closeModal();
               await loadInventory();
               appCtx.refreshTab("marketplace");
@@ -286,7 +351,11 @@ export function createInventoryModule(appCtx) {
         return;
       }
 
-      showToast("Đăng bán thành công (201 Active)", `Đơn giá ${formatGem(unitPrice)} Gem (gross ${formatGem(res.data?.grossGem ?? unitPrice * qty)} Gem).`, "success");
+      const summaryMsg =
+        listingType === "Auction"
+          ? `Đấu giá khởi điểm ${formatGem(res.data?.startingPrice ?? payload.startingPrice)} Gem • Thời lượng ${payload.durationSeconds}s.`
+          : `Giá bán ${formatGem(res.data?.grossGem ?? payload.unitPrice * qty)} Gem.`;
+      showToast(`Đăng bán ${listingType} thành công (201 Active)`, summaryMsg, "success");
       closeModal();
       await loadInventory();
       appCtx.refreshTab("marketplace");
@@ -295,113 +364,189 @@ export function createInventoryModule(appCtx) {
 
   function render() {
     if (!getSession().isAuthenticated) {
-      panel.innerHTML = `<div class="card"><div class="alert alert-warning mb-0">Vui lòng đăng nhập để xem Kho đồ và đăng bán vật phẩm.</div></div>`;
+      panel.innerHTML = `<div class="card"><div class="alert alert-warning mb-0">Vui lòng đăng nhập để xem Kho đồ đa game và đăng bán vật phẩm.</div></div>`;
       return;
     }
 
-    // usedSlots từ INV-01 ĐÃ bao gồm ReservedSlots — tuyệt đối không cộng đôi
-    const reservedEstimate = Math.max(0, state.usedSlots - state.items.length);
-    const pct = Math.min(100, Math.round((state.usedSlots / Math.max(1, state.capacity)) * 100));
-    const isFull = state.usedSlots >= state.capacity;
-
+    const gamesList = getCachedGames();
     const filtered = state.items.filter((it) => {
-      const name = String(it.name || "").toLowerCase();
-      const matchQ = !state.search || name.includes(state.search.toLowerCase());
-      const matchRarity = !state.rarityFilter || String(it.rarity || "").toLowerCase() === state.rarityFilter;
-      return matchQ && matchRarity;
+      const q = state.search.trim().toLowerCase();
+      const metaTitle = getMetadataDisplayName(it).toLowerCase();
+      const matchQ =
+        !q ||
+        String(it.name || "").toLowerCase().includes(q) ||
+        metaTitle.includes(q) ||
+        String(it.externalItemCode || "").toLowerCase().includes(q);
+      const matchGame = !state.gameFilter || String(it.gameId || "").toLowerCase() === state.gameFilter.toLowerCase();
+      return matchQ && matchGame;
     });
+
+    // Group filtered items by Game
+    const groupedMap = new Map();
+    filtered.forEach((item, idx) => {
+      const gKey = String(item.gameId || "unknown");
+      if (!groupedMap.has(gKey)) {
+        groupedMap.set(gKey, {
+          gameId: item.gameId,
+          gameCode: item.gameCode,
+          gameName: item.gameName || "Game",
+          items: [],
+        });
+      }
+      groupedMap.get(gKey).items.push({ item, idx });
+    });
+
+    const groups = Array.from(groupedMap.values());
+
+    // Capacity summaries: prefer per-game summary array from InventoryViewDto.games
+    const capSummaries =
+      state.gamesSummary.length > 0
+        ? state.gamesSummary.filter((g) => !state.gameFilter || String(g.gameId).toLowerCase() === state.gameFilter.toLowerCase())
+        : [
+            {
+              gameId: state.gameFilter || "all",
+              gameCode: "",
+              gameName: "Tổng kho đồ",
+              usedSlots: state.usedSlots,
+              capacity: state.capacity,
+            },
+          ];
 
     panel.innerHTML = `
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Kho đồ cá nhân (INV-01 & MKT-01)</h3>
-            <p class="card-subtitle"><code>usedSlots</code> từ API đã bao gồm <code>ReservedSlots</code> dự trữ khi chờ reverse/finalize</p>
+            <h3 class="card-title">Kho đồ đa Game (INV-01 &amp; MKT-01)</h3>
+            <p class="card-subtitle">Sức chứa kho tách biệt theo từng <code>(UserId, GameId)</code> • Nhóm vật phẩm theo Game, hỗ trợ Inspect kiểu Steam &amp; Đăng bán FixedPrice / Auction</p>
           </div>
           <button id="btnRefreshInventory" type="button" class="btn btn-sm btn-secondary">↻ Làm mới kho</button>
         </div>
 
-        <div class="capacity-bar-wrap">
-          <div class="capacity-header">
-            <span>
-              Sức chứa: <strong>${state.usedSlots} / ${state.capacity}</strong> ô
-              <span class="text-muted">(Số item hiện tại: ${state.items.length}${reservedEstimate > 0 ? ` • ReservedSlots: ${reservedEstimate}` : ""})</span>
-            </span>
-            <span class="${isFull ? "text-danger" : "text-accent"}" style="font-weight:700;">${pct}%</span>
-          </div>
-          <div class="capacity-track">
-            <div class="capacity-fill ${isFull ? "full" : ""}" style="width:${pct}%"></div>
-          </div>
+        <!-- Per-Game Capacity Bars -->
+        <div class="game-cap-grid">
+          ${capSummaries
+            .map((g) => {
+              const used = Number(g.usedSlots ?? 0);
+              const cap = Math.max(1, Number(g.capacity ?? 20));
+              const pct = Math.min(100, Math.round((used / cap) * 100));
+              const isFull = used >= cap;
+              return `
+                <div class="game-cap-card">
+                  <div class="capacity-header" style="margin-bottom:6px;">
+                    <span style="display:flex;align-items:center;gap:6px;">
+                      ${gameBadge(g.gameName || g.name, g.gameCode)}
+                      <span class="mono"><strong>${used} / ${cap}</strong> ô</span>
+                    </span>
+                    <span class="${isFull ? "text-danger" : "text-accent"}" style="font-weight:700;">${pct}%${isFull ? " (FULL)" : ""}</span>
+                  </div>
+                  <div class="capacity-track">
+                    <div class="capacity-fill ${isFull ? "full" : ""}" style="width:${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
         </div>
 
         <div class="form-row">
           <div class="form-group">
-            <label for="invSearchInput">Tìm theo tên vật phẩm</label>
-            <input id="invSearchInput" type="text" value="${escapeHtml(state.search)}" placeholder="VD: Dragon Fang Sword..." />
+            <label for="invSearchInput">Tìm theo tên vật phẩm / mã ExternalItemCode</label>
+            <input id="invSearchInput" type="text" value="${escapeHtml(state.search)}" placeholder="VD: Longsword, CB_LONGSWORD_01, Staff..." />
           </div>
-          <div class="form-group" style="max-width:200px;">
-            <label for="invRaritySelect">Độ hiếm (Rarity)</label>
-            <select id="invRaritySelect">
-              <option value="">Tất cả</option>
-              <option value="legendary" ${state.rarityFilter === "legendary" ? "selected" : ""}>Legendary</option>
-              <option value="epic" ${state.rarityFilter === "epic" ? "selected" : ""}>Epic</option>
-              <option value="rare" ${state.rarityFilter === "rare" ? "selected" : ""}>Rare</option>
-              <option value="uncommon" ${state.rarityFilter === "uncommon" ? "selected" : ""}>Uncommon</option>
-              <option value="common" ${state.rarityFilter === "common" ? "selected" : ""}>Common</option>
+          <div class="form-group" style="max-width:220px;">
+            <label for="invGameSelect">Lọc theo Game</label>
+            <select id="invGameSelect">
+              <option value="">Tất cả Game</option>
+              ${gamesList
+                .map(
+                  (g) =>
+                    `<option value="${escapeHtml(g.gameId)}" ${
+                      state.gameFilter.toLowerCase() === String(g.gameId).toLowerCase() ? "selected" : ""
+                    }>${escapeHtml(g.name)}</option>`
+                )
+                .join("")}
             </select>
           </div>
         </div>
 
         ${
-          filtered.length === 0
+          groups.length === 0
             ? `<div class="empty-placeholder">Không có vật phẩm nào phù hợp trong kho đồ.</div>`
-            : `<div class="items-grid">
-                ${filtered
-                  .map((item, idx) => {
-                    const rCls = rarityClass(item.rarity);
-                    const canSell = Boolean(item.tradable) && item.status === "Available";
-                    const disabledReason = !item.tradable
-                      ? "Không thể giao dịch"
-                      : item.status === "Locked"
-                        ? "Đang khóa (Locked)"
-                        : "Đang chờ tất toán (PendingSettlement)";
-                    return `
-                      <div class="item-card rarity-border-${rCls}">
-                        <div>
-                          <div class="item-card-top">
-                            <div class="item-name">${escapeHtml(item.name)} <span class="text-accent mono">×${escapeHtml(item.quantity)}</span></div>
-                            ${statusBadge(item.status)}
-                          </div>
-                          <div class="item-meta">
-                            <span class="badge rarity-${rCls}">${escapeHtml(item.rarity)}</span>
-                            <span class="badge badge-muted">${escapeHtml(item.category)}</span>
-                            ${item.tradable ? `<span class="badge badge-success">Tradable</span>` : `<span class="badge badge-danger">Non-Tradable</span>`}
-                          </div>
-                        </div>
+            : groups
+                .map(
+                  (group) => `
+                <div class="game-group-section">
+                  <div class="game-group-header">
+                    <div class="game-group-title">
+                      ${gameBadge(group.gameName, group.gameCode)}
+                      <span class="text-muted mono" style="font-size:12px;">${escapeHtml(group.gameCode || "")}</span>
+                    </div>
+                    <span class="badge badge-muted">${group.items.length} vật phẩm</span>
+                  </div>
 
-                        <div class="item-kv-list">
-                          <div class="item-kv">
-                            <span class="text-muted">itemId</span>
-                            ${renderIdChip(item.itemId)}
-                          </div>
-                          <div class="item-kv">
-                            <span class="text-muted">templateId</span>
-                            ${renderIdChip(item.templateId)}
-                          </div>
-                          ${item.listingId ? `<div class="item-kv"><span class="text-muted">listingId</span>${renderIdChip(item.listingId)}</div>` : ""}
-                          ${item.tradeId ? `<div class="item-kv"><span class="text-muted">tradeId</span>${renderIdChip(item.tradeId)}</div>` : ""}
-                        </div>
+                  <div class="items-grid">
+                    ${group.items
+                      .map(({ item, idx }) => {
+                        const metaTitle = getMetadataDisplayName(item);
+                        const isAvailable = item.status === "Available";
+                        const canSellNormally = Boolean(item.tradable) && isAvailable;
+                        const nonTradableAvailable = !item.tradable && isAvailable;
+                        const statusReason =
+                          item.status === "Locked"
+                            ? "Đang khóa (Locked)"
+                            : item.status === "PendingConfirmation"
+                              ? "Đang chờ xác nhận Escrow (PendingConfirmation)"
+                              : "Không khả dụng";
 
-                        <div class="item-actions">
-                          <button type="button" class="btn btn-sm btn-primary" data-sell-idx="${idx}" ${!canSell ? "disabled" : ""}>
-                            ${canSell ? "Đăng bán (MKT-01)" : disabledReason}
-                          </button>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join("")}
-              </div>`
+                        return `
+                          <div class="item-card ${!item.tradable ? "item-non-tradable" : "listing-type-fixed"}">
+                            <div>
+                              <div class="item-card-top">
+                                <div>
+                                  <div class="item-name">${escapeHtml(metaTitle || item.name)} <span class="text-accent mono">×${escapeHtml(item.quantity)}</span></div>
+                                  ${metaTitle && metaTitle !== item.name ? `<div class="text-muted" style="font-size:11.5px;">Template: ${escapeHtml(item.name)}</div>` : ""}
+                                </div>
+                                ${statusBadge(item.status)}
+                              </div>
+                              <div class="item-meta">
+                                ${gameBadge(item.gameName, item.gameCode)}
+                                ${item.externalItemCode ? `<span class="badge badge-muted mono">${escapeHtml(item.externalItemCode)}</span>` : ""}
+                                ${item.tradable ? `<span class="badge badge-success">Tradable</span>` : `<span class="badge badge-danger" title="Vật phẩm gắn linh hồn (Tradable = false) — không thể giao dịch">🔒 Soulbound (Tradable=false)</span>`}
+                              </div>
+                            </div>
+
+                            <div class="item-kv-list">
+                              <div class="item-kv">
+                                <span class="text-muted">itemId</span>
+                                ${renderIdChip(item.itemId)}
+                              </div>
+                              <div class="item-kv">
+                                <span class="text-muted">templateId</span>
+                                ${renderIdChip(item.templateId)}
+                              </div>
+                              ${item.listingId ? `<div class="item-kv"><span class="text-muted">listingId</span>${renderIdChip(item.listingId)}</div>` : ""}
+                              ${item.tradeId ? `<div class="item-kv"><span class="text-muted">tradeId</span>${renderIdChip(item.tradeId)}</div>` : ""}
+                            </div>
+
+                            <div class="item-actions">
+                              <button type="button" class="btn btn-sm btn-secondary" data-inspect-idx="${idx}">🔍 Inspect</button>
+                              ${
+                                canSellNormally
+                                  ? `<button type="button" class="btn btn-sm btn-primary" data-sell-idx="${idx}">Đăng bán (MKT-01)</button>`
+                                  : nonTradableAvailable
+                                    ? `<button type="button" class="btn btn-sm btn-danger" data-sell-idx="${idx}" title="Vật phẩm có tradable=false — bấm để thử gọi API và xác minh backend trả 422 ITEM_NOT_TRADABLE">Thử đăng bán (Demo chặn)</button>`
+                                    : `<button type="button" class="btn btn-sm btn-secondary" disabled>${escapeHtml(statusReason)}</button>`
+                              }
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                </div>
+              `
+                )
+                .join("")
         }
       </div>
     `;
@@ -415,14 +560,20 @@ export function createInventoryModule(appCtx) {
       state.search = e.target.value;
       render();
     });
-    panel.querySelector("#invRaritySelect")?.addEventListener("change", (e) => {
-      state.rarityFilter = e.target.value;
-      render();
+    panel.querySelector("#invGameSelect")?.addEventListener("change", (e) => {
+      state.gameFilter = e.target.value;
+      loadInventory();
+    });
+    panel.querySelectorAll("[data-inspect-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = filteredItems[Number(btn.dataset.inspectIdx)];
+        if (item) openInspectModal(item);
+      });
     });
     panel.querySelectorAll("[data-sell-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = filteredItems[Number(btn.dataset.sellIdx)];
-        if (item && item.tradable && item.status === "Available") {
+        if (item && item.status === "Available") {
           openCreateListingModal(item);
         }
       });

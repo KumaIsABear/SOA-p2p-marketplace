@@ -3,6 +3,7 @@ import {
   closeModal,
   copyToClipboard,
   escapeHtml,
+  fetchGamesCatalog,
   getActivityLogs,
   getApiBaseUrl,
   getDemoRbacEnabled,
@@ -20,7 +21,7 @@ import { createAuthModule } from "./auth.js";
 import { createWalletModule } from "./wallet.js";
 import { createInventoryModule } from "./inventory.js";
 import { createMarketplaceModule } from "./marketplace.js";
-import { createGmModule } from "./gm.js";
+import { createAdminModule } from "./admin.js";
 import { createCsModule } from "./cs.js";
 
 const tabModules = new Map();
@@ -28,7 +29,7 @@ let activeTab = "auth";
 
 const ROLE_TABS = {
   Player: ["wallet", "inventory", "marketplace"],
-  GM: ["gm"],
+  PlatformAdmin: ["admin"],
   CS: ["cs"],
 };
 
@@ -135,7 +136,7 @@ function renderHeaderAndBanner(session) {
   const st = String(u.status || "Active");
   if (st === "TradeRestricted") {
     banner.className = "status-banner warning";
-    banner.innerHTML = `<span>⚠ Tài khoản đang ở trạng thái <strong>TradeRestricted</strong> — bị chặn tạo listing (MKT-01) và mua hàng (MKT-03), nhưng vẫn xem, hủy tin và nạp Gem được.</span>`;
+    banner.innerHTML = `<span>⚠ Tài khoản đang ở trạng thái <strong>TradeRestricted</strong> — bị chặn tạo listing (MKT-01), mua hàng (MKT-03) và đặt giá đấu giá (MKT-09), nhưng vẫn xem, hủy tin và nạp Gem được.</span>`;
   } else if (st === "Banned") {
     banner.className = "status-banner danger";
     banner.innerHTML = `<span>⛔ Tài khoản đang bị <strong>Banned</strong> — toàn bộ protected routes sẽ trả <code>403 ACCOUNT_BANNED</code>.</span>`;
@@ -293,7 +294,7 @@ async function bootstrap() {
   const walletMod = createWalletModule(appCtx);
   const inventoryMod = createInventoryModule(appCtx);
   const marketplaceMod = createMarketplaceModule(appCtx);
-  const gmMod = createGmModule(appCtx);
+  const adminMod = createAdminModule(appCtx);
   const csMod = createCsModule(appCtx);
 
   tabModules.set("auth", authMod);
@@ -312,11 +313,12 @@ async function bootstrap() {
   walletMod.init();
   inventoryMod.init();
   marketplaceMod.init();
-  registerTabModule("gm", gmMod);
+  registerTabModule("admin", adminMod);
   registerTabModule("cs", csMod);
 
   if (getSession().isAuthenticated) {
     await authMod.fetchMe(true);
+    await fetchGamesCatalog();
     if (new URLSearchParams(window.location.search).has("topUpReturn")) {
       switchTab("wallet");
     }

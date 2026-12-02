@@ -9,13 +9,29 @@ if not exist ".env" (
 )
 
 set "GATEWAY_PORT=8081"
+set "SWAGGER_PORT=8090"
+set "GRAFANA_PORT=3000"
+set "PROMETHEUS_PORT=9090"
+set "RABBITMQ_MGMT_PORT=15672"
 set "ZALOPAY_CALLBACK_URL="
 for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
     if /i "%%A"=="GATEWAY_PORT" set "GATEWAY_PORT=%%B"
+    if /i "%%A"=="SWAGGER_PORT" set "SWAGGER_PORT=%%B"
+    if /i "%%A"=="GRAFANA_PORT" set "GRAFANA_PORT=%%B"
+    if /i "%%A"=="PROMETHEUS_PORT" set "PROMETHEUS_PORT=%%B"
+    if /i "%%A"=="RABBITMQ_MGMT_PORT" set "RABBITMQ_MGMT_PORT=%%B"
     if /i "%%A"=="ZALOPAY_CALLBACK_URL" set "ZALOPAY_CALLBACK_URL=%%B"
 )
 set "GATEWAY_PORT=%GATEWAY_PORT:"=%"
 set "GATEWAY_PORT=%GATEWAY_PORT: =%"
+set "SWAGGER_PORT=%SWAGGER_PORT:"=%"
+set "SWAGGER_PORT=%SWAGGER_PORT: =%"
+set "GRAFANA_PORT=%GRAFANA_PORT:"=%"
+set "GRAFANA_PORT=%GRAFANA_PORT: =%"
+set "PROMETHEUS_PORT=%PROMETHEUS_PORT:"=%"
+set "PROMETHEUS_PORT=%PROMETHEUS_PORT: =%"
+set "RABBITMQ_MGMT_PORT=%RABBITMQ_MGMT_PORT:"=%"
+set "RABBITMQ_MGMT_PORT=%RABBITMQ_MGMT_PORT: =%"
 set "ZALOPAY_CALLBACK_URL=%ZALOPAY_CALLBACK_URL:"=%"
 set "ZALOPAY_CALLBACK_URL=%ZALOPAY_CALLBACK_URL: =%"
 
@@ -34,16 +50,18 @@ if errorlevel 1 (
 :MENU
 cls
 echo ============================================================
-echo          SOA P2P MARKETPLACE - DEMO LAUNCHER
+echo          SOA P2P MARKETPLACE - DEMO LAUNCHER (v2)
 echo ============================================================
-echo   [1] Chay chuong trinh + Ngrok (giu nguyen data hien tai)
+echo   [1] Chay chuong trinh + Ngrok (giu nguyen data)
 echo   [2] Reset toan bo data ^& chay sach de demo + Ngrok
+echo   [3] Rebuild image (--build) + Reset data ^& chay + Ngrok
 echo   [0] Thoat
 echo ============================================================
-set /p "CHOICE=Chon chuc nang (1 / 2 / 0): "
+set /p "CHOICE=Chon chuc nang (1 / 2 / 3 / 0): "
 
 if "%CHOICE%"=="1" goto START_NORMAL
 if "%CHOICE%"=="2" goto RESET_DEMO
+if "%CHOICE%"=="3" goto REBUILD_RESET_DEMO
 if "%CHOICE%"=="0" exit /b 0
 goto MENU
 
@@ -68,6 +86,20 @@ docker compose up -d
 if errorlevel 1 goto FAIL
 goto WAIT_READY
 
+:REBUILD_RESET_DEMO
+echo.
+set /p "CONFIRM=Xac nhan xoa toan bo DB volume va REBUILD toan bo Docker image? (Y/N): "
+if /i not "%CONFIRM%"=="Y" goto MENU
+echo.
+echo [*] Dang dung va xoa sach volume data cu...
+docker compose down -v --remove-orphans
+if errorlevel 1 goto FAIL
+echo.
+echo [*] Dang build lai image moi va khoi dong he thong...
+docker compose up -d --build
+if errorlevel 1 goto FAIL
+goto WAIT_READY
+
 :WAIT_READY
 echo.
 echo [*] Dang cho Gateway san sang tai http://localhost:%GATEWAY_PORT%/health/ready ...
@@ -77,18 +109,33 @@ set /a RETRY=0
 set /a RETRY+=1
 set "HTTP_CODE=000"
 for /f %%S in ('curl.exe -s -o NUL -w "%%{http_code}" http://localhost:%GATEWAY_PORT%/health/ready 2^>nul') do set "HTTP_CODE=%%S"
-if "%HTTP_CODE%"=="200" goto READY
-if %RETRY% GEQ 60 (
+if "%HTTP_CODE%"=="200" goto WAIT_SEEDS
+if %RETRY% GEQ 90 (
     echo.
-    echo [CANH BAO] Cho qua 2 phut nhung Gateway chua tra 200. Kiem tra lai bang "docker compose ps".
+    echo [CANH BAO] Cho qua 3 phut nhung Gateway chua tra 200. Kiem tra lai bang "docker compose ps".
     goto START_NGROK
 )
 timeout /t 2 /nobreak >nul
 goto POLL_LOOP
 
+:WAIT_SEEDS
+echo [OK] Gateway da san sang! Dang cho seed jobs (inventory-seed / wallet-seed) hoan tat...
+set /a SEED_RETRY=0
+
+:SEED_LOOP
+set /a SEED_RETRY+=1
+set "SEEDS_RUNNING=0"
+for /f %%R in ('docker compose ps --status running --services 2^>nul ^| findstr /i /r "^inventory-seed$ ^wallet-seed$"') do set "SEEDS_RUNNING=1"
+if "%SEEDS_RUNNING%"=="0" goto READY
+if %SEED_RETRY% GEQ 30 (
+    echo [CANH BAO] Seed job chay qua lau, tiep tuc mo demo. Kiem tra log bang "docker compose logs inventory-seed wallet-seed".
+    goto START_NGROK
+)
+timeout /t 2 /nobreak >nul
+goto SEED_LOOP
+
 :READY
-echo.
-echo [OK] He thong da san sang!
+echo [OK] He thong va du lieu demo da san sang!
 
 :START_NGROK
 where ngrok >nul 2>&1
@@ -117,8 +164,16 @@ start "Ngrok Tunnel" cmd /k ngrok http %GATEWAY_PORT%
 echo.
 echo ============================================================
 echo   Web Demo      : http://localhost:%GATEWAY_PORT%
+echo   Swagger UI    : http://127.0.0.1:%SWAGGER_PORT%
+echo   Grafana       : http://127.0.0.1:%GRAFANA_PORT%
+echo   Prometheus    : http://127.0.0.1:%PROMETHEUS_PORT%
+echo   RabbitMQ UI   : http://127.0.0.1:%RABBITMQ_MGMT_PORT%
 if not "%NGROK_DOMAIN%"=="" echo   Ngrok Domain  : https://%NGROK_DOMAIN%
 echo   Ngrok Inspect : http://127.0.0.1:4040
+echo ============================================================
+echo   Demo Admin    : admin@marketplace.local (PlatformAdmin)
+echo   Demo CS       : cs@marketplace.local (CS)
+echo   Demo Players  : seller / buyer / buyer.full @marketplace.local
 echo ============================================================
 echo.
 start "" "http://localhost:%GATEWAY_PORT%"

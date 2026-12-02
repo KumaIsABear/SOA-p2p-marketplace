@@ -4,6 +4,7 @@ import {
   apiRequest,
   clearSession,
   escapeHtml,
+  fetchGamesCatalog,
   getSession,
   problemMessage,
   renderIdChip,
@@ -16,7 +17,7 @@ const SEED_ACCOUNTS = [
   SEED_USERS.seller,
   SEED_USERS.buyer,
   SEED_USERS.buyerFull,
-  SEED_USERS.gm,
+  SEED_USERS.admin,
   SEED_USERS.cs,
 ];
 
@@ -84,13 +85,14 @@ export function createAuthModule(appCtx) {
     applyAuthPayload(res.data, "Đăng nhập Google thành công (AUTH-02)");
   }
 
-  function applyAuthPayload(payload, toastTitle) {
+  async function applyAuthPayload(payload, toastTitle) {
     const accessToken = payload?.accessToken;
     const refreshToken = payload?.refreshToken;
     const user = payload?.user || null;
     setSession({ accessToken, refreshToken, user });
     showToast(toastTitle, `${user?.displayName || user?.email || ""} (${user?.role || ""})`, "success");
-    fetchMe(true);
+    await fetchMe(true);
+    await fetchGamesCatalog();
     appCtx.refreshAllActiveData();
   }
 
