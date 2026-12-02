@@ -333,8 +333,10 @@ export function createMarketplaceModule(appCtx) {
 
     const amount = Number(amountInputVal);
     const minReq = getMinRequiredBid(listing);
-    if (!Number.isInteger(amount) || amount < 1) {
-      showToast("Giá đặt không hợp lệ", "Vui lòng nhập số nguyên Gem ≥ 1.", "warning");
+    const startPrice = Number(listing.startingPrice || listing.grossGem || 1);
+    const inc = Math.max(1, Number(listing.minBidIncrement || 1));
+    if (!Number.isInteger(amount) || amount < minReq) {
+      showToast("Giá đặt không hợp lệ", `Giá đặt tối thiểu là ${formatGem(minReq)} Gem.`, "warning");
       return;
     }
 
