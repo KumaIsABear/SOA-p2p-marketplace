@@ -1,0 +1,1468 @@
+openapi: 3.0.3
+info:
+  title: In-Game P2P Marketplace API (v2)
+  version: 2.0.0
+  description: |
+    Public API contract exposed exclusively through Gateway.API (YARP) for the
+    Multi-Game In-Game P2P Marketplace (.NET 9 SOA microservices).
+    Supports multi-game inventories (20 slots/game), free-market FixedPrice listings,
+    Timed Auctions with Redis Lua locks and immediate outbid release, Escrow Trade Saga
+    (AwaitingConfirmation, AutoConfirm, Disputes), dual-service HMAC-SHA256 receipts,
+    ZaloPay Sandbox top-ups, and PlatformAdmin / CS governance.
+servers:
+  - url: http://localhost:8080
+    description: Local Docker Gateway (HTTP)
+  - url: http://127.0.0.1:8080
+    description: Loopback Docker Gateway (HTTP)
+
+tags:
+  - name: Auth
+    description: Local login, Google OAuth 2.0 (Player-only JIT), token rotation, and session profile
+  - name: Wallet
+    description: Gem balance, immutable ledger, ZaloPay Sandbox top-ups, and payment callback
+  - name: Inventory
+    description: Multi-game 20-slot player inventory and active games catalog
+  - name: Marketplace
+    description: Multi-game CQRS catalog, FixedPrice & Timed Auction listings, bids, Escrow confirmation/disputes, and HMAC receipt verification
+  - name: Admin - Platform
+    description: PlatformAdmin governance (games registry, dynamic TaxBurn fee, multi-game analytics)
+  - name: Admin - CS
+    description: Customer Support dispute resolution, cross-service trade tracing, and account moderation
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Internal JWT issued by Auth.API (issuer=marketplace-auth, audience=marketplace-api)
+
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Optional UUID trace header echoed across Gateway and downstream services
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated UUID ensuring at-most-once write semantics
+      schema:
+        type: string
+        format: uuid
+    ListingIdParam:
+      name: listingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TradeIdParam:
+      name: tradeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GameIdParam:
+      name: gameId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TopUpIdParam:
+      name: topUpId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserIdParam:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    ProblemDetails:
+      type: object
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          example: AUCTION_HAS_BIDS
+        traceId:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+    UserProfile:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        role:
+          type: string
+          enum: [Player, PlatformAdmin, CS]
+        status:
+          type: string
+          enum: [Active, TradeRestricted, Banned]
+
+    TokenResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresInSeconds:
+          type: integer
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: seller@marketplace.local
+        password:
+          type: string
+          format: password
+          example: DemoPass123!
+
+    GoogleLoginRequest:
+      type: object
+      required: [idToken]
+      properties:
+        idToken:
+          type: string
+          description: Google OIDC ID Token (Player role only)
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+
+    WalletBalance:
+      type: object
+      properties:
+        userId:
+          type: string
+          format: uuid
+        totalBalance:
+          type: integer
+          format: int64
+        holdBalance:
+          type: integer
+          format: int64
+        availableBalance:
+          type: integer
+          format: int64
+
+    CreateTopUpRequest:
+      type: object
+      required: [packageCode]
+      properties:
+        packageCode:
+          type: string
+          example: GEM_100
+
+    GameDto:
+      type: object
+      properties:
+        gameId:
+          type: string
+          format: uuid
+        gameCode:
+          type: string
+          example: CHRONO_BLADE
+        name:
+          type: string
+          example: Chrono Blade
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateGameRequest:
+      type: object
+      required: [gameCode, name]
+      properties:
+        gameCode:
+          type: string
+          example: SOLAR_RIFT
+        name:
+          type: string
+          example: Solar Rift
+        isActive:
+          type: boolean
+          default: true
+
+    UpdateGameRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        isActive:
+          type: boolean
+
+    InventoryItemDto:
+      type: object
+      properties:
+        itemId:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        gameId:
+          type: string
+          format: uuid
+        gameCode:
+          type: string
+        gameName:
+          type: string
+        templateId:
+          type: string
+          format: uuid
+        externalItemCode:
+          type: string
+        name:
+          type: string
+        itemMetadataJson:
+          type: string
+        tradable:
+          type: boolean
+        quantity:
+          type: integer
+        status:
+          type: string
+          enum: [Available, Locked, PendingConfirmation]
+        listingId:
+          type: string
+          format: uuid
+          nullable: true
+        tradeId:
+          type: string
+          format: uuid
+          nullable: true
+
+    CreateListingRequest:
+      type: object
+      required: [itemId, quantity, listingType]
+      properties:
+        itemId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          minimum: 1
+        listingType:
+          type: string
+          enum: [FixedPrice, Auction]
+        unitPrice:
+          type: integer
+          format: int64
+          description: Required when listingType is FixedPrice
+        startingPrice:
+          type: integer
+          format: int64
+          description: Required when listingType is Auction
+        minBidIncrement:
+          type: integer
+          format: int64
+          default: 10
+        durationSeconds:
+          type: integer
+          default: 60
+
+    ListingDto:
+      type: object
+      properties:
+        listingId:
+          type: string
+          format: uuid
+        sellerId:
+          type: string
+          format: uuid
+        gameId:
+          type: string
+          format: uuid
+        gameCode:
+          type: string
+        gameName:
+          type: string
+        itemId:
+          type: string
+          format: uuid
+        templateId:
+          type: string
+          format: uuid
+        externalItemCode:
+          type: string
+        itemName:
+          type: string
+        itemMetadataJson:
+          type: string
+        quantity:
+          type: integer
+        listingType:
+          type: string
+          enum: [FixedPrice, Auction]
+        unitPrice:
+          type: integer
+          format: int64
+        grossGem:
+          type: integer
+          format: int64
+        startingPrice:
+          type: integer
+          format: int64
+        minBidIncrement:
+          type: integer
+          format: int64
+        currentHighestBid:
+          type: integer
+          format: int64
+          nullable: true
+        highestBidderId:
+          type: string
+          format: uuid
+          nullable: true
+        bidCount:
+          type: integer
+        endsAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+        version:
+          type: integer
+          format: int64
+
+    PlaceBidRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+
+    DisputeTradeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          example: Received item stats do not match listing metadata.
+
+    PlatformFeeConfigDto:
+      type: object
+      properties:
+        feeBasisPoints:
+          type: integer
+          minimum: 0
+          maximum: 5000
+          example: 500
+        feePercent:
+          type: number
+          example: 5.0
+        version:
+          type: integer
+          format: int64
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpdatePlatformFeeRequest:
+      type: object
+      required: [feeBasisPoints]
+      properties:
+        feeBasisPoints:
+          type: integer
+          minimum: 0
+          maximum: 5000
+        reason:
+          type: string
+          maxLength: 500
+          nullable: true
+        expectedVersion:
+          type: integer
+          format: int64
+          nullable: true
+
+    ModerateUserRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          enum: [Active, TradeRestricted, Banned]
+        reason:
+          type: string
+          maxLength: 500
+
+    ResolveDisputeRequest:
+      type: object
+      required: [decision, reason]
+      properties:
+        decision:
+          type: string
+          enum: [Settle, Refund]
+        reason:
+          type: string
+          maxLength: 500
+        resolutionNote:
+          type: string
+          maxLength: 500
+
+    ReceiptVerificationDto:
+      type: object
+      properties:
+        tradeId:
+          type: string
+          format: uuid
+        allVerified:
+          type: boolean
+        inventoryReceipt:
+          type: object
+          properties:
+            present:
+              type: boolean
+            verified:
+              type: boolean
+            message:
+              type: string
+        walletReceipt:
+          type: object
+          properties:
+            present:
+              type: boolean
+            verified:
+              type: boolean
+            message:
+              type: string
+        verifiedAt:
+          type: string
+          format: date-time
+
+  responses:
+    ProblemError:
+      description: RFC 7807 ProblemDetails error response
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: auth-01-login
+      tags: [Auth]
+      summary: Sign in with email and password
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '429':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/auth/google:
+    post:
+      operationId: auth-02-google
+      tags: [Auth]
+      summary: Sign in with Google OAuth 2.0 ID token (Player JIT provisioning only)
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleLoginRequest'
+      responses:
+        '200':
+          description: Authenticated Player token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/auth/refresh:
+    post:
+      operationId: auth-03-refresh
+      tags: [Auth]
+      summary: Rotate refresh token and issue a new JWT access token
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Rotated token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/auth/logout:
+    post:
+      operationId: auth-04-logout
+      tags: [Auth]
+      summary: Revoke refresh token
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '204':
+          description: Refresh token revoked
+        '400':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/auth/me:
+    get:
+      operationId: auth-05-me
+      tags: [Auth]
+      summary: Get current authenticated user profile
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/balance:
+    get:
+      operationId: wal-01-balance
+      tags: [Wallet]
+      summary: Get current Player wallet balances (Total, Hold, Available)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Wallet balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletBalance'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/transactions:
+    get:
+      operationId: wal-02-transactions
+      tags: [Wallet]
+      summary: List immutable wallet ledger entries for current Player
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated wallet ledger entries
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/top-up-packages:
+    get:
+      operationId: wal-03-packages
+      tags: [Wallet]
+      summary: List server-configured Gem top-up packages
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Available top-up packages
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/top-ups:
+    post:
+      operationId: wal-04-create-topup
+      tags: [Wallet]
+      summary: Create a ZaloPay Sandbox Gem top-up order
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTopUpRequest'
+      responses:
+        '201':
+          description: Pending top-up order with ZaloPay payment URL
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '429':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/top-ups/{topUpId}:
+    get:
+      operationId: wal-05-get-topup
+      tags: [Wallet]
+      summary: Get top-up order status by ID (owner only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TopUpIdParam'
+      responses:
+        '200':
+          description: Top-up order status
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/wallet/zalopay/callback:
+    post:
+      operationId: wal-06-zalopay-callback
+      tags: [Wallet]
+      summary: ZaloPay Sandbox server-to-server payment webhook (HMAC-SHA256 Key2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: string
+                mac:
+                  type: string
+                type:
+                  type: integer
+      responses:
+        '200':
+          description: ZaloPay acknowledgement payload (return_code)
+        '400':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/inventory/items:
+    get:
+      operationId: inv-01-items
+      tags: [Inventory]
+      summary: Get current Player multi-game inventory (20 slots per game)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: gameId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Player inventory grouped/filtered by game
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/inventory/games:
+    get:
+      operationId: inv-02-games
+      tags: [Inventory]
+      summary: List registered games (Player, PlatformAdmin, CS)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: activeOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: List of games
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GameDto'
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/listings:
+    get:
+      operationId: mkt-04-list-catalog
+      tags: [Marketplace]
+      summary: Search and filter multi-game marketplace catalog (MongoDB CQRS read model)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: gameId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: listingType
+          in: query
+          schema:
+            type: string
+            enum: [FixedPrice, Auction]
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: minPrice
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: maxPrice
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: sort
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated catalog listings
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+    post:
+      operationId: mkt-01-create-listing
+      tags: [Marketplace]
+      summary: Create a FixedPrice or Timed Auction listing (locks inventory item)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateListingRequest'
+      responses:
+        '201':
+          description: Active listing created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '202':
+          description: Listing accepted in PendingLock recovery state
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/listings/{listingId}:
+    get:
+      operationId: mkt-05-get-listing
+      tags: [Marketplace]
+      summary: Get listing detail by ID
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/ListingIdParam'
+      responses:
+        '200':
+          description: Listing detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListingDto'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+    delete:
+      operationId: mkt-02-cancel-listing
+      tags: [Marketplace]
+      summary: Cancel an active listing (seller only; blocked with 409 AUCTION_HAS_BIDS if bids exist)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/ListingIdParam'
+      responses:
+        '200':
+          description: Listing cancelled and item unlock dispatched
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/listings/{listingId}/purchase:
+    post:
+      operationId: mkt-03-purchase
+      tags: [Marketplace]
+      summary: Purchase a FixedPrice listing (initiates Escrow Trade Saga)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/ListingIdParam'
+      responses:
+        '202':
+          description: Trade Saga accepted (returns Location header)
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+        '429':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/listings/{listingId}/bids:
+    get:
+      operationId: mkt-10-list-bids
+      tags: [Marketplace]
+      summary: List bid history for an auction listing
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/ListingIdParam'
+      responses:
+        '200':
+          description: Bid history ordered newest/highest first
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+    post:
+      operationId: mkt-09-place-bid
+      tags: [Marketplace]
+      summary: Place a bid on an active Timed Auction (holds funds & releases previous bidder via Outbox)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/ListingIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceBidRequest'
+      responses:
+        '201':
+          description: Bid placed and highest bid updated
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+        '429':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/my-listings:
+    get:
+      operationId: mkt-06-my-listings
+      tags: [Marketplace]
+      summary: List all listings owned by the current Player
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Player listings
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/history:
+    get:
+      operationId: mkt-07-history
+      tags: [Marketplace]
+      summary: List buy/sell trade history for current Player
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Player trade history
+        '401':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/trades/{tradeId}:
+    get:
+      operationId: mkt-08-get-trade
+      tags: [Marketplace]
+      summary: Get trade status and Escrow lifecycle details (buyer or seller only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      responses:
+        '200':
+          description: Trade details
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/trades/{tradeId}/confirm:
+    post:
+      operationId: mkt-11-confirm-trade
+      tags: [Marketplace]
+      summary: Buyer confirms delivery during Escrow window (triggers immediate settlement)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      responses:
+        '202':
+          description: Confirmation accepted; settlement dispatched
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/trades/{tradeId}/dispute:
+    post:
+      operationId: mkt-12-dispute-trade
+      tags: [Marketplace]
+      summary: Buyer opens an Escrow dispute before settlement (freezes AutoConfirmWorker for CS review)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeTradeRequest'
+      responses:
+        '200':
+          description: Trade transitioned to Disputed state
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/trades/{tradeId}/receipt:
+    get:
+      operationId: mkt-13-trade-receipt
+      tags: [Marketplace]
+      summary: Fetch persisted TransferReceipt and SettlementReceipt payloads for a trade
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      responses:
+        '200':
+          description: Trade receipt bundle
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/marketplace/trades/{tradeId}/receipt/verify:
+    post:
+      operationId: mkt-14-verify-trade-receipt
+      tags: [Marketplace]
+      summary: Re-verify HMAC-SHA256 TransferReceipt and SettlementReceipt directly with Inventory.API and Wallet.API
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      responses:
+        '200':
+          description: Cross-service HMAC verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptVerificationDto'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/analytics:
+    get:
+      operationId: adm-01-analytics
+      tags: [Admin - Platform]
+      summary: Get multi-game market analytics overview (PlatformAdmin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: gameId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Market overview metrics
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/analytics/history:
+    get:
+      operationId: adm-02-analytics-history
+      tags: [Admin - Platform]
+      summary: Get daily market summary history partitioned by (Day, GameId, TemplateId)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: gameId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: templateId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Daily summary history
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/games:
+    get:
+      operationId: adm-03-games-list
+      tags: [Admin - Platform]
+      summary: List all games (PlatformAdmin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: activeOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Games list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GameDto'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+    post:
+      operationId: adm-04-games-create
+      tags: [Admin - Platform]
+      summary: Register a new supported game at runtime (PlatformAdmin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGameRequest'
+      responses:
+        '201':
+          description: Game created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameDto'
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/games/{gameId}:
+    put:
+      operationId: adm-05-games-update-put
+      tags: [Admin - Platform]
+      summary: Update game name or IsActive status (PUT, PlatformAdmin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/GameIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGameRequest'
+      responses:
+        '200':
+          description: Game updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameDto'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+    patch:
+      operationId: adm-06-games-update-patch
+      tags: [Admin - Platform]
+      summary: Partially update game name or IsActive status (PATCH, PlatformAdmin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/GameIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGameRequest'
+      responses:
+        '200':
+          description: Game updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GameDto'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/economy/fee:
+    get:
+      operationId: adm-07-economy-fee-get
+      tags: [Admin - Platform]
+      summary: Get global platform TaxBurn fee configuration (0..5000 bps)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Current platform fee config
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformFeeConfigDto'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+    put:
+      operationId: adm-08-economy-fee-put
+      tags: [Admin - Platform]
+      summary: Update global platform TaxBurn fee with OCC version guard and Redis sync
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlatformFeeRequest'
+      responses:
+        '200':
+          description: Platform fee updated and cached in Redis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformFeeConfigDto'
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/trades/{tradeId}/trace:
+    get:
+      operationId: adm-09-trade-trace
+      tags: [Admin - CS]
+      summary: Inspect cross-service trade trace across Marketplace, Wallet, and Inventory (CS only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      responses:
+        '200':
+          description: Aggregated cross-service trade trace with partial-failure flags and HMAC receipts
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/trades:
+    get:
+      operationId: adm-10-trades-search
+      tags: [Admin - CS]
+      summary: Search trades across the platform (CS only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: gameId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: userId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated trade search results
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/users/{userId}/status:
+    patch:
+      operationId: adm-11-moderate-user
+      tags: [Admin - CS]
+      summary: Moderate Player account status (Active, TradeRestricted, Banned; CS only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/UserIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerateUserRequest'
+      responses:
+        '200':
+          description: Account status moderated with audit record
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/disputes:
+    get:
+      operationId: adm-12-disputes-list
+      tags: [Admin - CS]
+      summary: List open Escrow trade disputes awaiting CS resolution (CS only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated dispute queue
+        '403':
+          $ref: '#/components/responses/ProblemError'
+
+  /api/v1/admin/disputes/{tradeId}/resolve:
+    post:
+      operationId: adm-13-disputes-resolve
+      tags: [Admin - CS]
+      summary: Resolve an Escrow dispute by selecting Settle or Refund (CS only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/TradeIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveDisputeRequest'
+      responses:
+        '200':
+          description: Dispute resolution dispatched (Settle or ordered compensation Refund)
+        '400':
+          $ref: '#/components/responses/ProblemError'
+        '403':
+          $ref: '#/components/responses/ProblemError'
+        '404':
+          $ref: '#/components/responses/ProblemError'
+        '409':
+          $ref: '#/components/responses/ProblemError'

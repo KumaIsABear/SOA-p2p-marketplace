@@ -492,7 +492,7 @@ services:
       SWAGGER_JSON: "/spec/marketplace-openapi.yaml"
       TRY_IT_OUT_ENABLED: "true"
     volumes:
-      - ./docs/03-Contracts/marketplace-openapi.yaml:/spec/marketplace-openapi.yaml:ro
+      - ./infrastructure/swagger/marketplace-openapi.yaml:/spec/marketplace-openapi.yaml:ro
     networks:
       - marketplace-network
 

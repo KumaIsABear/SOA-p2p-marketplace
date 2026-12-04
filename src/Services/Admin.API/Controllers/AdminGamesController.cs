@@ -39,6 +39,7 @@ public sealed class AdminGamesController : ControllerBase {
         return StatusCode(StatusCodes.Status201Created, result.Value);
     }
 
+    [HttpPut("{gameId:guid}")]
     [HttpPatch("{gameId:guid}")]
     public async Task<IActionResult> UpdateGame(
         [FromRoute] Guid gameId,

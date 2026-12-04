@@ -8,7 +8,7 @@ if not exist ".env" (
     exit /b 1
 )
 
-set "GATEWAY_PORT=8081"
+set "GATEWAY_PORT=8080"
 set "SWAGGER_PORT=8090"
 set "GRAFANA_PORT=3000"
 set "PROMETHEUS_PORT=9090"
