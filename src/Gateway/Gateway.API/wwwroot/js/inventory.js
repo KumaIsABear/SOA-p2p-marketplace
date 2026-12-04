@@ -51,6 +51,7 @@ export function createInventoryModule(appCtx) {
     capacity: 20,
     search: "",
     gameFilter: "",
+    statusFilter: "",
   };
 
   async function loadInventory() {
@@ -380,8 +381,16 @@ export function createInventoryModule(appCtx) {
         metaTitle.includes(q) ||
         String(it.externalItemCode || "").toLowerCase().includes(q);
       const matchGame = !state.gameFilter || String(it.gameId || "").toLowerCase() === state.gameFilter.toLowerCase();
-      return matchQ && matchGame;
+      const matchStatus = !state.statusFilter || String(it.status || "") === state.statusFilter;
+      return matchQ && matchGame && matchStatus;
     });
+
+    const scopedItems = state.items.filter(
+      (it) => !state.gameFilter || String(it.gameId || "").toLowerCase() === state.gameFilter.toLowerCase()
+    );
+    const availableCount = scopedItems.filter((it) => it.status === "Available").length;
+    const lockedCount = scopedItems.filter((it) => it.status === "Locked").length;
+    const pendingCount = scopedItems.filter((it) => it.status === "PendingConfirmation").length;
 
     // Group filtered items by Game
     const groupedMap = new Map();
@@ -424,6 +433,25 @@ export function createInventoryModule(appCtx) {
           <button id="btnRefreshInventory" type="button" class="btn btn-sm btn-secondary">↻ Làm mới kho</button>
         </div>
 
+        <!-- Inventory Custody Summary (Mirroring Wallet Total / Hold / Available) -->
+        <div class="inv-custody-stats">
+          <div class="stat-box">
+            <div class="stat-label">Khả dụng (Available)</div>
+            <div class="stat-value text-success">${availableCount}</div>
+            <div class="stat-meta">Sẵn sàng sử dụng hoặc đăng bán lên Chợ</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">🔒 Đang khóa ký gửi Chợ (Locked)</div>
+            <div class="stat-value text-warning">${lockedCount}</div>
+            <div class="stat-meta">Khóa tại <code>ItemLocks</code> cho tin FixedPrice / Auction</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">⏳ Đang giữ Escrow (PendingConfirmation)</div>
+            <div class="stat-value" style="color:var(--purple);">${pendingCount}</div>
+            <div class="stat-meta">Chờ Buyer xác nhận — không thể bán lại cho đến khi chốt</div>
+          </div>
+        </div>
+
         <!-- Per-Game Capacity Bars -->
         <div class="game-cap-grid">
           ${capSummaries
@@ -444,6 +472,19 @@ export function createInventoryModule(appCtx) {
                   <div class="capacity-track">
                     <div class="capacity-fill ${isFull ? "full" : ""}" style="width:${pct}%"></div>
                   </div>
+                  ${(() => {
+                    const gItems = state.items.filter(
+                      (it) => g.gameId === "all" || String(it.gameId || "").toLowerCase() === String(g.gameId || "").toLowerCase()
+                    );
+                    const gAvail = gItems.filter((it) => it.status === "Available").length;
+                    const gLock = gItems.filter((it) => it.status === "Locked").length;
+                    const gPend = gItems.filter((it) => it.status === "PendingConfirmation").length;
+                    return `<div class="game-cap-breakdown">
+                      <span class="badge badge-success">Khả dụng: ${gAvail}</span>
+                      <span class="badge badge-warning">🔒 Khóa Chợ: ${gLock}</span>
+                      ${gPend > 0 ? `<span class="badge badge-purple">⏳ Escrow: ${gPend}</span>` : ""}
+                    </div>`;
+                  })()}
                 </div>
               `;
             })
@@ -455,7 +496,7 @@ export function createInventoryModule(appCtx) {
             <label for="invSearchInput">Tìm theo tên vật phẩm / mã ExternalItemCode</label>
             <input id="invSearchInput" type="text" value="${escapeHtml(state.search)}" placeholder="VD: Longsword, CB_LONGSWORD_01, Staff..." />
           </div>
-          <div class="form-group" style="max-width:220px;">
+          <div class="form-group" style="max-width:200px;">
             <label for="invGameSelect">Lọc theo Game</label>
             <select id="invGameSelect">
               <option value="">Tất cả Game</option>
@@ -467,6 +508,15 @@ export function createInventoryModule(appCtx) {
                     }>${escapeHtml(g.name)}</option>`
                 )
                 .join("")}
+            </select>
+          </div>
+          <div class="form-group" style="max-width:230px;">
+            <label for="invStatusSelect">Trạng thái ký gửi (Custody)</label>
+            <select id="invStatusSelect">
+              <option value="" ${state.statusFilter === "" ? "selected" : ""}>Tất cả trạng thái</option>
+              <option value="Available" ${state.statusFilter === "Available" ? "selected" : ""}>Available (Khả dụng)</option>
+              <option value="Locked" ${state.statusFilter === "Locked" ? "selected" : ""}>🔒 Locked (Đang ký gửi Chợ)</option>
+              <option value="PendingConfirmation" ${state.statusFilter === "PendingConfirmation" ? "selected" : ""}>⏳ PendingConfirmation (Escrow)</option>
             </select>
           </div>
         </div>
@@ -501,7 +551,7 @@ export function createInventoryModule(appCtx) {
                               : "Không khả dụng";
 
                         return `
-                          <div class="item-card ${!item.tradable ? "item-non-tradable" : "listing-type-fixed"}">
+                          <div class="item-card ${!item.tradable ? "item-non-tradable" : item.status === "Locked" ? "item-locked" : item.status === "PendingConfirmation" ? "item-pending" : "listing-type-fixed"}">
                             <div>
                               <div class="item-card-top">
                                 <div>
@@ -516,6 +566,20 @@ export function createInventoryModule(appCtx) {
                                 ${item.tradable ? `<span class="badge badge-success">Tradable</span>` : `<span class="badge badge-danger" title="Vật phẩm gắn linh hồn (Tradable = false) — không thể giao dịch">🔒 Soulbound (Tradable=false)</span>`}
                               </div>
                             </div>
+
+                            ${
+                              item.status === "Locked"
+                                ? `<div class="custody-strip custody-strip-fixed">
+                                    <span>🔒</span>
+                                    <span><strong>Đang khóa ký gửi bởi Inventory.API (ItemLock):</strong> Vật phẩm đang niêm yết/đấu giá trên Chợ — không thể sử dụng hay đăng bán lại.</span>
+                                  </div>`
+                                : item.status === "PendingConfirmation"
+                                  ? `<div class="custody-strip custody-strip-auction">
+                                      <span>⏳</span>
+                                      <span><strong>Đang giữ trong Escrow (PendingConfirmation):</strong> Bạn có thể Inspect kiểm tra hàng nhưng chưa thể bán lại cho đến khi xác nhận giao dịch.</span>
+                                    </div>`
+                                  : ""
+                            }
 
                             <div class="item-kv-list">
                               <div class="item-kv">
@@ -565,6 +629,10 @@ export function createInventoryModule(appCtx) {
     panel.querySelector("#invGameSelect")?.addEventListener("change", (e) => {
       state.gameFilter = e.target.value;
       loadInventory();
+    });
+    panel.querySelector("#invStatusSelect")?.addEventListener("change", (e) => {
+      state.statusFilter = e.target.value;
+      render();
     });
     panel.querySelectorAll("[data-inspect-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {

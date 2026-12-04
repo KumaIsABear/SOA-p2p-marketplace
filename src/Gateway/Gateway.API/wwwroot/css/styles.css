@@ -1632,3 +1632,104 @@ input[type="date"]:focus {
   text-align: center;
   line-height: 1.3;
 }
+
+/* --- Item Custody & Dual-Escrow Visibility --- */
+.inv-custody-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.inv-custody-stats .stat-box {
+  padding: 11px 14px;
+}
+
+.inv-custody-stats .stat-value {
+  font-size: 20px;
+}
+
+.game-cap-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.item-card.item-locked {
+  border-top: 3px solid #d97706;
+  background: #fffdf5;
+}
+
+.item-card.item-pending {
+  border-top: 3px solid #7e22ce;
+  background: #fcfaff;
+}
+
+.custody-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid transparent;
+}
+
+.custody-strip-auction {
+  background: #faf5ff;
+  border-color: #d8b4fe;
+  color: #6b21a8;
+}
+
+.custody-strip-fixed {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.custody-strip-escrow {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.custody-strip-released {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.custody-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+
+.custody-dual-card {
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.custody-dual-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-0);
+}
+
+.custody-dual-desc {
+  font-size: 11.5px;
+  color: var(--text-1);
+}

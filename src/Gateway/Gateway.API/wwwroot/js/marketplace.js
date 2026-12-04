@@ -87,6 +87,101 @@ function getMinRequiredBid(listing) {
   return current + inc;
 }
 
+function getDualCustodyState(status) {
+  switch (String(status || "")) {
+    case "HoldingFunds":
+      return {
+        moneyBadge: "badge-warning",
+        moneyLabel: "Đang giữ quỹ (HoldingFunds)",
+        moneyDesc: "Wallet.API đang tạm giữ Gem trong FundHolds.",
+        itemBadge: "badge-warning",
+        itemLabel: "🔒 Khóa tại Seller (Locked)",
+        itemDesc: "Inventory.API đang khóa vật phẩm tại ItemLocks chờ bàn giao.",
+      };
+    case "Transferring":
+      return {
+        moneyBadge: "badge-warning",
+        moneyLabel: "🔒 Đang giữ tiền (Held)",
+        moneyDesc: "Tiền của Buyer đã khóa trong HoldBalance, chưa chuyển cho Seller.",
+        itemBadge: "badge-info",
+        itemLabel: "Đang chuyển giao (Transferring)",
+        itemDesc: "Inventory.API đang xác thực ItemLock và ký TransferReceipt HMAC.",
+      };
+    case "AwaitingConfirmation":
+      return {
+        moneyBadge: "badge-warning",
+        moneyLabel: "🔒 Tiền giữ trong Escrow (Held)",
+        moneyDesc: "Wallet.API giữ chặt tiền Buyer; Seller chưa nhận Gem.",
+        itemBadge: "badge-purple",
+        itemLabel: "🔒 Khóa Escrow (PendingConfirmation)",
+        itemDesc: "Vật phẩm nằm tại kho Buyer để Inspect nhưng bị khóa bán lại; Seller giữ slot dự phòng.",
+      };
+    case "Disputed":
+      return {
+        moneyBadge: "badge-danger",
+        moneyLabel: "🚨 Đóng băng tiền (Disputed)",
+        moneyDesc: "Auto-confirm đã dừng; tiền đóng băng chờ CS phân xử Refund/Settle.",
+        itemBadge: "badge-danger",
+        itemLabel: "🚨 Khóa vật phẩm (PendingConfirmation)",
+        itemDesc: "Vật phẩm tiếp tục bị khóa trong Escrow chờ CS xác minh biên lai HMAC.",
+      };
+    case "Settling":
+      return {
+        moneyBadge: "badge-info",
+        moneyLabel: "Đang giải ngân (Settling)",
+        moneyDesc: "Wallet.API đang trừ Hold, đốt TaxBurn và cộng SellerNetGem.",
+        itemBadge: "badge-purple",
+        itemLabel: "🔒 Chờ hoàn tất (PendingConfirmation)",
+        itemDesc: "Chờ SettlementReceipt hoàn tất trước khi mở khóa vật phẩm.",
+      };
+    case "Finalizing":
+      return {
+        moneyBadge: "badge-success",
+        moneyLabel: "✓ Đã giải ngân (Settled)",
+        moneyDesc: "SettlementReceipt đã ký HMAC và ghi nhận trên sổ cái ví.",
+        itemBadge: "badge-info",
+        itemLabel: "Đang mở khóa (Finalizing)",
+        itemDesc: "Inventory.API đang chuyển vật phẩm sang Available và giải phóng ItemLock.",
+      };
+    case "Completed":
+      return {
+        moneyBadge: "badge-success",
+        moneyLabel: "✓ Hoàn tất giải ngân (Settled)",
+        moneyDesc: "Seller đã nhận Gem ròng; thuế TaxBurn đã đốt.",
+        itemBadge: "badge-success",
+        itemLabel: "✓ Đã bàn giao (Available)",
+        itemDesc: "Buyer sở hữu toàn quyền vật phẩm; ItemLock đã chuyển Released.",
+      };
+    case "ReversingItem":
+      return {
+        moneyBadge: "badge-warning",
+        moneyLabel: "🔒 Chờ thu hồi hàng (Held)",
+        moneyDesc: "Tiền giữ chờ Inventory.API thu hồi vật phẩm xong trước khi hoàn.",
+        itemBadge: "badge-warning",
+        itemLabel: "↩ Đang thu hồi vật phẩm (Reversing)",
+        itemDesc: "Inventory.API đang hoàn trả vật phẩm từ Buyer về kho Seller.",
+      };
+    case "ReleasingFunds":
+      return {
+        moneyBadge: "badge-warning",
+        moneyLabel: "↩ Đang hoàn tiền (Releasing)",
+        moneyDesc: "Wallet.API đang giải phóng HoldBalance về số dư khả dụng của Buyer.",
+        itemBadge: "badge-info",
+        itemLabel: "✓ Vật phẩm đã thu hồi",
+        itemDesc: "Vật phẩm đã hoàn trả về phía Seller an toàn.",
+      };
+    default:
+      return {
+        moneyBadge: "badge-muted",
+        moneyLabel: "🔓 Đã hoàn tiền (Released)",
+        moneyDesc: "HoldBalance đã trả về 0 cho Buyer (nếu có giữ tiền trước đó).",
+        itemBadge: "badge-muted",
+        itemLabel: "↩ Đã trả trạng thái Seller",
+        itemDesc: "Vật phẩm được khôi phục về Seller (Active với FixedPrice hoặc Unlocked với Auction).",
+      };
+  }
+}
+
 export function createMarketplaceModule(appCtx) {
   const panel = document.getElementById("panel-marketplace");
 
@@ -243,6 +338,22 @@ export function createMarketplaceModule(appCtx) {
               ${statusBadge(sql.status)}
             </div>
           </div>
+          ${
+            ["Active", "Processing"].includes(sql.status)
+              ? `<div class="custody-strip ${isAuction ? "custody-strip-auction" : "custody-strip-fixed"}" style="margin-bottom:10px;">
+                  <span>🔒</span>
+                  <span><strong>Ký gửi vật phẩm (Inventory.API):</strong> Vật phẩm đang bị khóa trong <code>ItemLocks (Status = Locked)</code> — trưng bày công khai trên sàn, Seller không thể sử dụng hay tẩu tán${isAuction ? " và bị chặn hủy phiên khi đã có bid" : ""}.</span>
+                </div>`
+              : sql.status === "Sold"
+                ? `<div class="custody-strip custody-strip-released" style="margin-bottom:10px;">
+                    <span>✓</span>
+                    <span><strong>Ký gửi vật phẩm:</strong> Đã bàn giao hoàn tất (<code>Finalized</code>) và mở khóa cho Buyer.</span>
+                  </div>`
+                : `<div class="custody-strip custody-strip-escrow" style="margin-bottom:10px;">
+                    <span>🔓</span>
+                    <span><strong>Ký gửi vật phẩm:</strong> Đã mở khóa (<code>Released</code>) và trả về kho Seller.</span>
+                  </div>`
+          }
           <div class="item-kv-list">
             <div class="item-kv"><span class="text-muted">listingId</span>${renderIdChip(sql.listingId || listingId)}</div>
             <div class="item-kv"><span class="text-muted">Game</span>${gameBadge(sql.gameName, sql.gameCode)}</div>
@@ -529,6 +640,27 @@ export function createMarketplaceModule(appCtx) {
           return `<div class="saga-step ${cls}">${escapeHtml(label)}</div>`;
         }).join("")}
       </div>
+
+      ${(() => {
+        const custody = getDualCustodyState(status);
+        return `
+        <div class="custody-dual-grid">
+          <div class="custody-dual-card">
+            <div class="custody-dual-head">
+              <span>1. Tiền Escrow (Wallet.API)</span>
+              <span class="badge ${custody.moneyBadge}">${escapeHtml(custody.moneyLabel)}</span>
+            </div>
+            <div class="custody-dual-desc">${escapeHtml(custody.moneyDesc)}</div>
+          </div>
+          <div class="custody-dual-card">
+            <div class="custody-dual-head">
+              <span>2. Vật phẩm Escrow (Inventory.API)</span>
+              <span class="badge ${custody.itemBadge}">${escapeHtml(custody.itemLabel)}</span>
+            </div>
+            <div class="custody-dual-desc">${escapeHtml(custody.itemDesc)}</div>
+          </div>
+        </div>`;
+      })()}
 
       ${
         isAwaiting
@@ -880,8 +1012,18 @@ export function createMarketplaceModule(appCtx) {
                             : ""
                         }
 
+                        <div class="custody-strip ${isAuction ? "custody-strip-auction" : "custody-strip-fixed"}">
+                          <span>🔒</span>
+                          <span>${
+                            isAuction
+                              ? "<strong>Vật phẩm đang khóa ký gửi tại Inventory.API (ItemLock):</strong> Đang trưng bày công khai cho phiên đấu giá — Seller không thể dùng hay rút khi có bid."
+                              : "<strong>Vật phẩm đang khóa ký gửi tại Inventory.API (ItemLock):</strong> Đã xác thực &amp; khóa sẵn sàng bàn giao Escrow."
+                          }</span>
+                        </div>
+
                         <div class="item-kv-list">
                           <div class="item-kv"><span class="text-muted">listingId</span>${renderIdChip(item.listingId)}</div>
+                          <div class="item-kv"><span class="text-muted">itemId (Locked)</span>${renderIdChip(item.itemId)}</div>
                           <div class="item-kv"><span class="text-muted">sellerId</span>${renderIdChip(item.sellerId, getUserLabel(item.sellerId))}</div>
                         </div>
 
@@ -1009,6 +1151,11 @@ export function createMarketplaceModule(appCtx) {
                             </td>
                             <td>
                               ${statusBadge(l.status)}
+                              ${
+                                ["Active", "Processing"].includes(l.status)
+                                  ? `<div style="margin-top:4px;"><span class="badge ${hasBids ? "badge-purple" : "badge-warning"}">${hasBids ? "🔒 Item Locked (Có bid — cấm rút)" : "🔒 Item Locked tại Inventory"}</span></div>`
+                                  : ""
+                              }
                               ${
                                 cd
                                   ? `<div style="margin-top:4px;"><span class="countdown-pill ${cd.expired ? "expired" : cd.urgent ? "urgent" : ""}" data-countdown-iso="${escapeHtml(l.endsAt)}" data-countdown-mode="auction" data-countdown-key="mine-${escapeHtml(l.listingId)}">${
