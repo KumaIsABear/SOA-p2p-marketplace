@@ -41,6 +41,8 @@ function getMetadataDisplayName(item) {
   }
 }
 
+const ESCROW_VAULT_OWNER_ID = "00000000-0000-0000-0000-000000000099";
+
 export function createInventoryModule(appCtx) {
   const panel = document.getElementById("panel-inventory");
 
@@ -541,6 +543,7 @@ export function createInventoryModule(appCtx) {
                       .map(({ item, idx }) => {
                         const metaTitle = getMetadataDisplayName(item);
                         const isAvailable = item.status === "Available";
+                        const isInVault = String(item.ownerId || "").toLowerCase() === ESCROW_VAULT_OWNER_ID;
                         const canSellNormally = Boolean(item.tradable) && isAvailable;
                         const nonTradableAvailable = !item.tradable && isAvailable;
                         const statusReason =
@@ -571,17 +574,25 @@ export function createInventoryModule(appCtx) {
                               item.status === "Locked"
                                 ? `<div class="custody-strip custody-strip-fixed">
                                     <span>🔒</span>
-                                    <span><strong>Đang khóa ký gửi bởi Inventory.API (ItemLock):</strong> Vật phẩm đang niêm yết/đấu giá trên Chợ — không thể sử dụng hay đăng bán lại.</span>
+                                    <span><strong>Đang khóa ký gửi bởi MARKETPLACE_ESCROW_VAULT (ItemLock):</strong> Vật phẩm đang niêm yết/đấu giá trên Chợ — không thể sử dụng hay đăng bán lại.</span>
                                   </div>`
                                 : item.status === "PendingConfirmation"
                                   ? `<div class="custody-strip custody-strip-auction">
                                       <span>⏳</span>
-                                      <span><strong>Đang giữ trong Escrow (PendingConfirmation):</strong> Bạn có thể Inspect kiểm tra hàng nhưng chưa thể bán lại cho đến khi xác nhận giao dịch.</span>
+                                      <span><strong>Đang giữ trong MARKETPLACE_ESCROW_VAULT (PendingConfirmation):</strong> Bạn có thể Inspect kiểm tra hàng nhưng chưa thể bán lại cho đến khi xác nhận giao dịch.</span>
                                     </div>`
                                   : ""
                             }
 
                             <div class="item-kv-list">
+                              <div class="item-kv">
+                                <span class="text-muted">custodian</span>
+                                <span class="badge ${isInVault ? "badge-warning" : "badge-muted"}">${isInVault ? "MARKETPLACE_ESCROW_VAULT" : "Player Bag"}</span>
+                              </div>
+                              <div class="item-kv">
+                                <span class="text-muted">ownerId</span>
+                                ${renderIdChip(item.ownerId)}
+                              </div>
                               <div class="item-kv">
                                 <span class="text-muted">itemId</span>
                                 ${renderIdChip(item.itemId)}

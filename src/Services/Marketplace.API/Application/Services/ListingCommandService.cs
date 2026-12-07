@@ -123,6 +123,9 @@ public sealed class ListingCommandService : IListingCommandService
         var item = await _inventoryClient.GetItemAsync(request.ItemId, ct);
         if (item is null)
             throw new MarketplaceApiException(404, MarketplaceErrorCodes.ItemNotFound, "Inventory item was not found.");
+        if (item.OwnerId == Guid.Parse("00000000-0000-0000-0000-000000000099")
+            && !string.Equals(item.Status, "Available", StringComparison.OrdinalIgnoreCase))
+            throw new MarketplaceApiException(409, MarketplaceErrorCodes.ItemLocked, "Item is currently held in the Marketplace Escrow Vault.");
         if (item.OwnerId != sellerId)
             throw new MarketplaceApiException(403, MarketplaceErrorCodes.ItemNotOwned, "You do not own this inventory item.");
         if (!item.Tradable)

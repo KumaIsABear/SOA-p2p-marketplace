@@ -92,96 +92,95 @@ function getDualCustodyState(status) {
     case "HoldingFunds":
       return {
         moneyBadge: "badge-warning",
-        moneyLabel: "Đang giữ quỹ (HoldingFunds)",
-        moneyDesc: "Wallet.API đang tạm giữ Gem trong FundHolds.",
+        moneyLabel: "HoldingFunds (Wallet.API)",
+        moneyDesc: "Wallet.API is locking Buyer Gems in FundHolds.",
         itemBadge: "badge-warning",
-        itemLabel: "🔒 Khóa tại Seller (Locked)",
-        itemDesc: "Inventory.API đang khóa vật phẩm tại ItemLocks chờ bàn giao.",
+        itemLabel: "Vault Custody (Locked)",
+        itemDesc: "OwnerId = MARKETPLACE_ESCROW_VAULT (ItemLocks = Locked); awaiting transfer.",
       };
     case "Transferring":
       return {
         moneyBadge: "badge-warning",
-        moneyLabel: "🔒 Đang giữ tiền (Held)",
-        moneyDesc: "Tiền của Buyer đã khóa trong HoldBalance, chưa chuyển cho Seller.",
+        moneyLabel: "Held (FundHolds)",
+        moneyDesc: "Buyer funds are locked in HoldBalance; Seller has not been paid.",
         itemBadge: "badge-info",
-        itemLabel: "Đang chuyển giao (Transferring)",
-        itemDesc: "Inventory.API đang xác thực ItemLock và ký TransferReceipt HMAC.",
+        itemLabel: "Vault Transferring",
+        itemDesc: "Inventory.API is validating ItemLock in MARKETPLACE_ESCROW_VAULT and signing TransferReceipt HMAC.",
       };
     case "AwaitingConfirmation":
       return {
         moneyBadge: "badge-warning",
-        moneyLabel: "🔒 Tiền giữ trong Escrow (Held)",
-        moneyDesc: "Wallet.API giữ chặt tiền Buyer; Seller chưa nhận Gem.",
+        moneyLabel: "Escrow Held (Wallet.API)",
+        moneyDesc: "Wallet.API holds Buyer Gems in FundHolds; Seller has not received payout.",
         itemBadge: "badge-purple",
-        itemLabel: "🔒 Khóa Escrow (PendingConfirmation)",
-        itemDesc: "Vật phẩm nằm tại kho Buyer để Inspect nhưng bị khóa bán lại; Seller giữ slot dự phòng.",
+        itemLabel: "Vault Escrow (PendingConfirmation)",
+        itemDesc: "OwnerId stays MARKETPLACE_ESCROW_VAULT; Buyer can Inspect item while ReservedSlots guards both bags.",
       };
     case "Disputed":
       return {
         moneyBadge: "badge-danger",
-        moneyLabel: "🚨 Đóng băng tiền (Disputed)",
-        moneyDesc: "Auto-confirm đã dừng; tiền đóng băng chờ CS phân xử Refund/Settle.",
+        moneyLabel: "Frozen (Disputed)",
+        moneyDesc: "AutoConfirm paused; Buyer funds remain frozen pending CS Refund/Settle.",
         itemBadge: "badge-danger",
-        itemLabel: "🚨 Khóa vật phẩm (PendingConfirmation)",
-        itemDesc: "Vật phẩm tiếp tục bị khóa trong Escrow chờ CS xác minh biên lai HMAC.",
+        itemLabel: "Vault Frozen (PendingConfirmation)",
+        itemDesc: "OwnerId stays MARKETPLACE_ESCROW_VAULT pending CS HMAC receipt review.",
       };
     case "Settling":
       return {
         moneyBadge: "badge-info",
-        moneyLabel: "Đang giải ngân (Settling)",
-        moneyDesc: "Wallet.API đang trừ Hold, đốt TaxBurn và cộng SellerNetGem.",
+        moneyLabel: "Settling (TaxBurn)",
+        moneyDesc: "Wallet.API is burning TaxBurn fee and crediting SellerNetGem.",
         itemBadge: "badge-purple",
-        itemLabel: "🔒 Chờ hoàn tất (PendingConfirmation)",
-        itemDesc: "Chờ SettlementReceipt hoàn tất trước khi mở khóa vật phẩm.",
+        itemLabel: "Vault Awaiting Settlement",
+        itemDesc: "OwnerId stays MARKETPLACE_ESCROW_VAULT until SettlementReceipt HMAC commits.",
       };
     case "Finalizing":
       return {
         moneyBadge: "badge-success",
-        moneyLabel: "✓ Đã giải ngân (Settled)",
-        moneyDesc: "SettlementReceipt đã ký HMAC và ghi nhận trên sổ cái ví.",
+        moneyLabel: "Settled (HMAC Signed)",
+        moneyDesc: "SettlementReceipt signed and recorded in WalletDb.",
         itemBadge: "badge-info",
-        itemLabel: "Đang mở khóa (Finalizing)",
-        itemDesc: "Inventory.API đang chuyển vật phẩm sang Available và giải phóng ItemLock.",
+        itemLabel: "Releasing From Vault",
+        itemDesc: "Inventory.API is transferring OwnerId from MARKETPLACE_ESCROW_VAULT to Buyer.",
       };
     case "Completed":
       return {
         moneyBadge: "badge-success",
-        moneyLabel: "✓ Hoàn tất giải ngân (Settled)",
-        moneyDesc: "Seller đã nhận Gem ròng; thuế TaxBurn đã đốt.",
+        moneyLabel: "Settled (Completed)",
+        moneyDesc: "Seller credited SellerNetGem; TaxBurn permanently burned.",
         itemBadge: "badge-success",
-        itemLabel: "✓ Đã bàn giao (Available)",
-        itemDesc: "Buyer sở hữu toàn quyền vật phẩm; ItemLock đã chuyển Released.",
+        itemLabel: "Delivered (OwnerId = Buyer)",
+        itemDesc: "OwnerId moved from MARKETPLACE_ESCROW_VAULT to Buyer (Available); ReservedSlots released.",
       };
     case "ReversingItem":
       return {
         moneyBadge: "badge-warning",
-        moneyLabel: "🔒 Chờ thu hồi hàng (Held)",
-        moneyDesc: "Tiền giữ chờ Inventory.API thu hồi vật phẩm xong trước khi hoàn.",
+        moneyLabel: "Held (Pending Reverse)",
+        moneyDesc: "Buyer hold waits for Inventory.API reversal before refund.",
         itemBadge: "badge-warning",
-        itemLabel: "↩ Đang thu hồi vật phẩm (Reversing)",
-        itemDesc: "Inventory.API đang hoàn trả vật phẩm từ Buyer về kho Seller.",
+        itemLabel: "Reversing Escrow",
+        itemDesc: "Inventory.API is reverting item to Locked in MARKETPLACE_ESCROW_VAULT and freeing Buyer ReservedSlot.",
       };
     case "ReleasingFunds":
       return {
         moneyBadge: "badge-warning",
-        moneyLabel: "↩ Đang hoàn tiền (Releasing)",
-        moneyDesc: "Wallet.API đang giải phóng HoldBalance về số dư khả dụng của Buyer.",
+        moneyLabel: "Releasing Hold",
+        moneyDesc: "Wallet.API is releasing HoldBalance back to Buyer AvailableBalance.",
         itemBadge: "badge-info",
-        itemLabel: "✓ Vật phẩm đã thu hồi",
-        itemDesc: "Vật phẩm đã hoàn trả về phía Seller an toàn.",
+        itemLabel: "Escrow Reversed",
+        itemDesc: "Item reverted safely to Vault (FixedPrice Active) or unlocked back to Seller (Auction Expired).",
       };
     default:
       return {
         moneyBadge: "badge-muted",
-        moneyLabel: "🔓 Đã hoàn tiền (Released)",
-        moneyDesc: "HoldBalance đã trả về 0 cho Buyer (nếu có giữ tiền trước đó).",
+        moneyLabel: "Released (Hold = 0)",
+        moneyDesc: "Buyer HoldBalance returned to 0.",
         itemBadge: "badge-muted",
-        itemLabel: "↩ Đã trả trạng thái Seller",
-        itemDesc: "Vật phẩm được khôi phục về Seller (Active với FixedPrice hoặc Unlocked với Auction).",
+        itemLabel: "Custody Restored",
+        itemDesc: "Item remains in Vault for active FixedPrice listings or returned to Seller Available for expired Auctions.",
       };
   }
 }
-
 export function createMarketplaceModule(appCtx) {
   const panel = document.getElementById("panel-marketplace");
 
@@ -342,7 +341,7 @@ export function createMarketplaceModule(appCtx) {
             ["Active", "Processing"].includes(sql.status)
               ? `<div class="custody-strip ${isAuction ? "custody-strip-auction" : "custody-strip-fixed"}" style="margin-bottom:10px;">
                   <span>🔒</span>
-                  <span><strong>Ký gửi vật phẩm (Inventory.API):</strong> Vật phẩm đang bị khóa trong <code>ItemLocks (Status = Locked)</code> — trưng bày công khai trên sàn, Seller không thể sử dụng hay tẩu tán${isAuction ? " và bị chặn hủy phiên khi đã có bid" : ""}.</span>
+                  <span><strong>Ký gửi vật phẩm (Inventory.API):</strong> Vật phẩm đang bị khóa trong <code>MARKETPLACE_ESCROW_VAULT (ItemLocks = Locked)</code> — trưng bày công khai trên sàn, Seller không thể sử dụng hay tẩu tán${isAuction ? " và bị chặn hủy phiên khi đã có bid" : ""}.</span>
                 </div>`
               : sql.status === "Sold"
                 ? `<div class="custody-strip custody-strip-released" style="margin-bottom:10px;">
@@ -1016,8 +1015,8 @@ export function createMarketplaceModule(appCtx) {
                           <span>🔒</span>
                           <span>${
                             isAuction
-                              ? "<strong>Vật phẩm đang khóa ký gửi tại Inventory.API (ItemLock):</strong> Đang trưng bày công khai cho phiên đấu giá — Seller không thể dùng hay rút khi có bid."
-                              : "<strong>Vật phẩm đang khóa ký gửi tại Inventory.API (ItemLock):</strong> Đã xác thực &amp; khóa sẵn sàng bàn giao Escrow."
+                              ? "<strong>Vật phẩm đang khóa ký gửi tại MARKETPLACE_ESCROW_VAULT (ItemLock):</strong> Đang trưng bày công khai cho phiên đấu giá — Seller không thể dùng hay rút khi có bid."
+                              : "<strong>Vật phẩm đang khóa ký gửi tại MARKETPLACE_ESCROW_VAULT (ItemLock):</strong> Đã xác thực &amp; khóa sẵn sàng bàn giao Escrow."
                           }</span>
                         </div>
 

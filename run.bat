@@ -3,9 +3,14 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 if not exist ".env" (
-    echo [LOI] Khong tim thay file .env tai thu muc goc!
-    pause
-    exit /b 1
+    if exist ".env.example" (
+        echo [*] Khong tim thay .env - tu dong tao tu .env.example (cau hinh local demo)...
+        copy /Y ".env.example" ".env" >nul
+    ) else (
+        echo [LOI] Khong tim thay file .env hoac .env.example tai thu muc goc!
+        pause
+        exit /b 1
+    )
 )
 
 set "GATEWAY_PORT=8080"

@@ -1,5 +1,6 @@
 using System.Data;
 using Inventory.API.Application.Exceptions;
+using Inventory.API.Domain;
 using Inventory.API.Domain.Entities;
 using Inventory.API.Domain.Enums;
 using Inventory.API.Domain.Errors;
@@ -82,7 +83,7 @@ public sealed class InventorySagaService : IInventorySagaService
 
             var lockValid = sellerInventory is not null
                 && item is not null
-                && item.OwnerId == command.SellerId
+                && item.OwnerId == CustodyVaultConstants.EscrowVaultUserId
                 && item.GameId == command.GameId
                 && item.Status == InventoryItemStatus.Locked
                 && item.ListingId == command.ListingId
@@ -116,14 +117,12 @@ public sealed class InventorySagaService : IInventorySagaService
                     ct);
             }
 
-            item!.OwnerId = command.BuyerId;
-            item.Status = InventoryItemStatus.PendingConfirmation;
+            // Keep item.OwnerId in EscrowVaultUserId during AwaitingConfirmation; reserve Buyer delivery slot
+            item!.Status = InventoryItemStatus.PendingConfirmation;
             item.TradeId = command.TradeId;
             item.Version++;
 
-            sellerInventory!.ReservedSlots += 1;
-            sellerInventory.Version++;
-
+            buyerInventory.ReservedSlots += 1;
             buyerInventory.Version++;
 
             var transferId = Guid.NewGuid();
@@ -186,7 +185,19 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemTransfer for trade {command.TradeId} was not found.");
             }
 
-            var sellerInventory = await LockInventoryRowAsync(transferPeek.SellerId, transferPeek.GameId, ct);
+            // Canonical lock order prevents SQL deadlocks when releasing both reserved slots
+            var firstUserId = transferPeek.SellerId.CompareTo(transferPeek.BuyerId) < 0
+                ? transferPeek.SellerId
+                : transferPeek.BuyerId;
+            var secondUserId = firstUserId == transferPeek.SellerId
+                ? transferPeek.BuyerId
+                : transferPeek.SellerId;
+
+            var firstInventory = await LockInventoryRowAsync(firstUserId, transferPeek.GameId, ct);
+            var secondInventory = await LockInventoryRowAsync(secondUserId, transferPeek.GameId, ct);
+
+            var sellerInventory = firstUserId == transferPeek.SellerId ? firstInventory : secondInventory;
+            var buyerInventory = firstUserId == transferPeek.BuyerId ? firstInventory : secondInventory;
 
             var transfer = await _dbContext.ItemTransfers
                 .FirstOrDefaultAsync(x => x.TradeId == command.TradeId, ct);
@@ -224,17 +235,17 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"Cannot finalize trade {command.TradeId} from status {transfer.Status}.");
             }
 
-            if (sellerInventory is null)
+            if (sellerInventory is null || buyerInventory is null)
             {
                 throw new InventoryInvariantViolationException(
-                    $"Seller inventory ({transfer.SellerId}, {transfer.GameId}) was not found for trade {command.TradeId}.");
+                    $"Seller or buyer inventory was not found for trade {command.TradeId}.");
             }
 
             var item = await _dbContext.InventoryItems
                 .FirstOrDefaultAsync(x => x.ItemId == command.ItemId, ct);
 
             if (item is null
-                || item.OwnerId != command.BuyerId
+                || item.OwnerId != CustodyVaultConstants.EscrowVaultUserId
                 || item.GameId != command.GameId
                 || item.Status != InventoryItemStatus.PendingConfirmation
                 || item.TradeId != command.TradeId
@@ -253,6 +264,7 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemLock for listing {command.ListingId} does not match trade {command.TradeId}.");
             }
 
+            item.OwnerId = command.BuyerId;
             item.Status = InventoryItemStatus.Available;
             item.ListingId = null;
             item.TradeId = null;
@@ -263,6 +275,9 @@ public sealed class InventorySagaService : IInventorySagaService
 
             sellerInventory.ReservedSlots = Math.Max(0, sellerInventory.ReservedSlots - 1);
             sellerInventory.Version++;
+
+            buyerInventory.ReservedSlots = Math.Max(0, buyerInventory.ReservedSlots - 1);
+            buyerInventory.Version++;
 
             transfer.Status = ItemTransferStatus.Finalized;
             transfer.UpdatedAt = now;
@@ -347,7 +362,7 @@ public sealed class InventorySagaService : IInventorySagaService
                 .FirstOrDefaultAsync(x => x.ItemId == command.ItemId, ct);
 
             if (item is null
-                || item.OwnerId != command.BuyerId
+                || item.OwnerId != CustodyVaultConstants.EscrowVaultUserId
                 || item.GameId != command.GameId
                 || item.Status != InventoryItemStatus.PendingConfirmation
                 || item.TradeId != command.TradeId)
@@ -368,15 +383,14 @@ public sealed class InventorySagaService : IInventorySagaService
                     $"ItemLock for listing {command.ListingId} must remain Locked to reverse trade {command.TradeId}.");
             }
 
-            item.OwnerId = command.SellerId;
+            // Item stays in Escrow Vault as Locked; only Buyer reserved slot is released
+            item.OwnerId = CustodyVaultConstants.EscrowVaultUserId;
             item.Status = InventoryItemStatus.Locked;
             item.ListingId = command.ListingId;
             item.TradeId = null;
             item.Version++;
 
-            sellerInventory.ReservedSlots = Math.Max(0, sellerInventory.ReservedSlots - 1);
-            sellerInventory.Version++;
-
+            buyerInventory.ReservedSlots = Math.Max(0, buyerInventory.ReservedSlots - 1);
             buyerInventory.Version++;
 
             transfer.Status = ItemTransferStatus.Reversed;
@@ -413,9 +427,10 @@ public sealed class InventorySagaService : IInventorySagaService
                     .Select(x => (Guid?)x.GameId)
                     .FirstOrDefaultAsync(ct);
 
+            Domain.Entities.Inventory? sellerInventory = null;
             if (gameId.HasValue)
             {
-                await LockInventoryRowAsync(command.SellerId, gameId.Value, ct);
+                sellerInventory = await LockInventoryRowAsync(command.SellerId, gameId.Value, ct);
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -457,7 +472,7 @@ public sealed class InventorySagaService : IInventorySagaService
                         $"Item {lockedItem.ItemId} is in PendingConfirmation and cannot be unlocked.");
                 }
 
-                if (lockedItem.OwnerId != command.SellerId)
+                if (lockedItem.OwnerId != CustodyVaultConstants.EscrowVaultUserId && lockedItem.OwnerId != command.SellerId)
                 {
                     throw new InventoryInvariantViolationException(
                         $"Item {lockedItem.ItemId} owner does not match seller {command.SellerId}.");
@@ -471,10 +486,18 @@ public sealed class InventorySagaService : IInventorySagaService
                             $"Item {lockedItem.ItemId} is locked by a different listing.");
                     }
 
+                    var wasInVault = lockedItem.OwnerId == CustodyVaultConstants.EscrowVaultUserId;
+                    lockedItem.OwnerId = command.SellerId;
                     lockedItem.Status = InventoryItemStatus.Available;
                     lockedItem.ListingId = null;
                     lockedItem.TradeId = null;
                     lockedItem.Version++;
+
+                    if (wasInVault && sellerInventory is not null)
+                    {
+                        sellerInventory.ReservedSlots = Math.Max(0, sellerInventory.ReservedSlots - 1);
+                        sellerInventory.Version++;
+                    }
                 }
 
                 existingLock.Status = ItemLockStatusType.Released;
@@ -491,6 +514,7 @@ public sealed class InventorySagaService : IInventorySagaService
                     command.SellerId);
             }
 
+            // Tombstone branch: LockItem never ran, so ReservedSlots was not incremented
             var targetItem = await _dbContext.InventoryItems
                 .FirstOrDefaultAsync(x => x.ItemId == command.ItemId, ct);
 

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Inventory.API.Application.DTOs;
 using Inventory.API.Application.Exceptions;
+using Inventory.API.Domain;
 using Inventory.API.Domain.Entities;
 using Inventory.API.Domain.Enums;
 using Inventory.API.Domain.Errors;
@@ -74,16 +75,22 @@ public sealed class InventoryService : IInventoryService
 
             var inventory = await EnsureInventoryExistsAsync(userId, game.GameId, cancellationToken);
 
-            var items = await _dbContext.InventoryItems
+            var ownedItems = await _dbContext.InventoryItems
                 .AsNoTracking()
                 .Include(x => x.Template)
                 .ThenInclude(x => x.Game)
                 .Where(x => x.OwnerId == userId && x.GameId == game.GameId)
-                .OrderBy(x => x.ItemId)
                 .ToListAsync(cancellationToken);
 
-            var itemDtos = items.Select(MapToItemDto).ToList();
-            var usedSlots = itemDtos.Count + inventory.ReservedSlots;
+            var vaultItems = await GetPlayerVaultItemsAsync(userId, game.GameId, cancellationToken);
+
+            var visibleItems = ownedItems
+                .Concat(vaultItems)
+                .OrderBy(x => x.ItemId)
+                .Select(MapToItemDto)
+                .ToList();
+
+            var usedSlots = ownedItems.Count + inventory.ReservedSlots;
             var summary = new GameInventorySummaryDto(
                 game.GameId,
                 game.GameCode,
@@ -97,7 +104,7 @@ public sealed class InventoryService : IInventoryService
                 game.GameId,
                 inventory.Capacity,
                 usedSlots,
-                itemDtos,
+                visibleItems,
                 [summary]);
         }
 
@@ -111,17 +118,17 @@ public sealed class InventoryService : IInventoryService
             .Where(x => x.UserId == userId)
             .ToListAsync(cancellationToken);
 
-        var allItems = await _dbContext.InventoryItems
+        var allOwnedItems = await _dbContext.InventoryItems
             .AsNoTracking()
             .Include(x => x.Template)
             .ThenInclude(x => x.Game)
             .Where(x => x.OwnerId == userId)
-            .OrderBy(x => x.GameId)
-            .ThenBy(x => x.ItemId)
             .ToListAsync(cancellationToken);
 
+        var allVaultItems = await GetPlayerVaultItemsAsync(userId, null, cancellationToken);
+
         var inventoryByGame = inventories.ToDictionary(x => x.GameId);
-        var itemCountByGame = allItems
+        var ownedCountByGame = allOwnedItems
             .GroupBy(x => x.GameId)
             .ToDictionary(g => g.Key, g => g.Count());
 
@@ -129,14 +136,20 @@ public sealed class InventoryService : IInventoryService
             .Select(g =>
             {
                 inventoryByGame.TryGetValue(g.GameId, out var inv);
-                itemCountByGame.TryGetValue(g.GameId, out var count);
+                ownedCountByGame.TryGetValue(g.GameId, out var count);
                 var cap = inv?.Capacity ?? _options.DefaultCapacity;
                 var reserved = inv?.ReservedSlots ?? 0;
                 return new GameInventorySummaryDto(g.GameId, g.GameCode, g.Name, g.IsActive, cap, count + reserved);
             })
             .ToList();
 
-        var allItemDtos = allItems.Select(MapToItemDto).ToList();
+        var allItemDtos = allOwnedItems
+            .Concat(allVaultItems)
+            .OrderBy(x => x.GameId)
+            .ThenBy(x => x.ItemId)
+            .Select(MapToItemDto)
+            .ToList();
+
         var totalCapacity = gameSummaries.Count > 0
             ? gameSummaries.Sum(x => x.Capacity)
             : _options.DefaultCapacity;
@@ -560,6 +573,30 @@ public sealed class InventoryService : IInventoryService
                         "Inventory item was not found.");
                 }
 
+                if (item.OwnerId == CustodyVaultConstants.EscrowVaultUserId)
+                {
+                    var lockedBySameSeller = await _dbContext.ItemLocks
+                        .AsNoTracking()
+                        .AnyAsync(
+                            x => x.ItemId == item.ItemId
+                                && x.SellerId == request.SellerId
+                                && x.Status == ItemLockStatusType.Locked,
+                            cancellationToken);
+
+                    if (lockedBySameSeller)
+                    {
+                        throw new InventoryApiException(
+                            StatusCodes.Status409Conflict,
+                            InventoryErrorCodes.ItemLocked,
+                            "This item is already held in the Marketplace Escrow Vault.");
+                    }
+
+                    throw new InventoryApiException(
+                        StatusCodes.Status409Conflict,
+                        InventoryErrorCodes.ItemNotOwned,
+                        "The specified seller does not own this item.");
+                }
+
                 if (item.OwnerId != request.SellerId)
                 {
                     throw new InventoryApiException(
@@ -609,11 +646,27 @@ public sealed class InventoryService : IInventoryService
                         "Requested lock quantity must match the whole item stack quantity.");
                 }
 
+                // Ensure neutral Escrow Vault bag exists for this game without hot-path locking
+                await EnsureVaultInventoryExistsAsync(item.GameId, cancellationToken);
+
+                var sellerInventory = await LockInventoryRowAsync(request.SellerId, item.GameId, cancellationToken);
+                if (sellerInventory is null)
+                {
+                    throw new InventoryApiException(
+                        StatusCodes.Status409Conflict,
+                        InventoryErrorCodes.ItemNotOwned,
+                        "Seller inventory was not found for this game.");
+                }
+
                 var now = DateTimeOffset.UtcNow;
 
+                item.OwnerId = CustodyVaultConstants.EscrowVaultUserId;
                 item.Status = InventoryItemStatus.Locked;
                 item.ListingId = request.ListingId;
                 item.Version++;
+
+                sellerInventory.ReservedSlots += 1;
+                sellerInventory.Version++;
 
                 var itemLock = new ItemLock
                 {
@@ -688,6 +741,8 @@ public sealed class InventoryService : IInventoryService
                         return new ItemLockStatusDto(listingId, existingLock.ItemId, ItemLockLookupStatus.Released);
                     }
 
+                    var sellerInventory = await LockInventoryRowAsync(request.SellerId, existingLock.GameId, cancellationToken);
+
                     var item = await _dbContext.InventoryItems
                         .FirstOrDefaultAsync(x => x.ItemId == existingLock.ItemId, cancellationToken);
 
@@ -707,7 +762,7 @@ public sealed class InventoryService : IInventoryService
                             "Item transfer is pending confirmation and cannot be unlocked.");
                     }
 
-                    if (item.OwnerId != request.SellerId)
+                    if (item.OwnerId != CustodyVaultConstants.EscrowVaultUserId && item.OwnerId != request.SellerId)
                     {
                         throw new InventoryApiException(
                             StatusCodes.Status409Conflict,
@@ -725,9 +780,17 @@ public sealed class InventoryService : IInventoryService
                                 "Item is currently locked by a different listing.");
                         }
 
+                        var wasInVault = item.OwnerId == CustodyVaultConstants.EscrowVaultUserId;
+                        item.OwnerId = request.SellerId;
                         item.Status = InventoryItemStatus.Available;
                         item.ListingId = null;
                         item.Version++;
+
+                        if (wasInVault && sellerInventory is not null)
+                        {
+                            sellerInventory.ReservedSlots = Math.Max(0, sellerInventory.ReservedSlots - 1);
+                            sellerInventory.Version++;
+                        }
                     }
 
                     existingLock.Status = ItemLockStatusType.Released;
@@ -739,6 +802,7 @@ public sealed class InventoryService : IInventoryService
                     return new ItemLockStatusDto(listingId, existingLock.ItemId, ItemLockLookupStatus.Released);
                 }
 
+                // Tombstone branch: LockItem never executed, so item stayed with Seller and ReservedSlots was not incremented
                 var targetItem = await _dbContext.InventoryItems
                     .FirstOrDefaultAsync(x => x.ItemId == request.ItemId, cancellationToken);
 
@@ -932,6 +996,119 @@ public sealed class InventoryService : IInventoryService
             transfer.TransferId,
             transfer.TradeId,
             transfer.Status);
+    }
+
+    private async Task<List<InventoryItem>> GetPlayerVaultItemsAsync(
+        Guid userId,
+        Guid? gameId,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<InventoryItem>();
+
+        var sellerLockedItemIds = await _dbContext.ItemLocks
+            .AsNoTracking()
+            .Where(l => l.SellerId == userId
+                && l.Status == ItemLockStatusType.Locked
+                && (!gameId.HasValue || l.GameId == gameId.Value))
+            .Select(l => l.ItemId)
+            .ToListAsync(cancellationToken);
+
+        if (sellerLockedItemIds.Count > 0)
+        {
+            var lockedItems = await _dbContext.InventoryItems
+                .AsNoTracking()
+                .Include(x => x.Template)
+                .ThenInclude(x => x.Game)
+                .Where(x => sellerLockedItemIds.Contains(x.ItemId)
+                    && x.OwnerId == CustodyVaultConstants.EscrowVaultUserId
+                    && x.Status == InventoryItemStatus.Locked)
+                .ToListAsync(cancellationToken);
+
+            result.AddRange(lockedItems);
+        }
+
+        var buyerPendingItemIds = await _dbContext.ItemTransfers
+            .AsNoTracking()
+            .Where(t => t.BuyerId == userId
+                && t.Status == ItemTransferStatus.PendingConfirmation
+                && (!gameId.HasValue || t.GameId == gameId.Value))
+            .Select(t => t.ItemId)
+            .ToListAsync(cancellationToken);
+
+        if (buyerPendingItemIds.Count > 0)
+        {
+            var pendingItems = await _dbContext.InventoryItems
+                .AsNoTracking()
+                .Include(x => x.Template)
+                .ThenInclude(x => x.Game)
+                .Where(x => buyerPendingItemIds.Contains(x.ItemId)
+                    && x.OwnerId == CustodyVaultConstants.EscrowVaultUserId
+                    && x.Status == InventoryItemStatus.PendingConfirmation)
+                .ToListAsync(cancellationToken);
+
+            result.AddRange(pendingItems);
+        }
+
+        return result;
+    }
+
+    private async Task EnsureVaultInventoryExistsAsync(Guid gameId, CancellationToken cancellationToken)
+    {
+        // Fast lock-free check avoids hot-path serialization on the shared Vault row
+        var exists = await _dbContext.Inventories
+            .AsNoTracking()
+            .AnyAsync(
+                x => x.UserId == CustodyVaultConstants.EscrowVaultUserId && x.GameId == gameId,
+                cancellationToken);
+
+        if (exists)
+        {
+            return;
+        }
+
+        if (_dbContext.Database.IsSqlServer())
+        {
+            await _dbContext.Database.ExecuteSqlRawAsync(
+                """
+                IF NOT EXISTS (SELECT 1 FROM [Inventories] WITH (UPDLOCK, HOLDLOCK) WHERE [UserId] = {0} AND [GameId] = {1})
+                BEGIN
+                    INSERT INTO [Inventories] ([UserId], [GameId], [Capacity], [ReservedSlots], [Version])
+                    VALUES ({0}, {1}, {2}, 0, 1);
+                END
+                """,
+                [CustodyVaultConstants.EscrowVaultUserId, gameId, CustodyVaultConstants.EscrowVaultCapacity],
+                cancellationToken);
+            return;
+        }
+
+        _dbContext.Inventories.Add(new Domain.Entities.Inventory
+        {
+            UserId = CustodyVaultConstants.EscrowVaultUserId,
+            GameId = gameId,
+            Capacity = CustodyVaultConstants.EscrowVaultCapacity,
+            ReservedSlots = 0,
+            Version = 1
+        });
+        await _dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<Domain.Entities.Inventory?> LockInventoryRowAsync(
+        Guid userId,
+        Guid gameId,
+        CancellationToken cancellationToken)
+    {
+        if (_dbContext.Database.IsSqlServer())
+        {
+            return await _dbContext.Inventories
+                .FromSqlRaw(
+                    "SELECT [UserId], [GameId], [Capacity], [ReservedSlots], [Version] FROM [Inventories] WITH (UPDLOCK, ROWLOCK) WHERE [UserId] = {0} AND [GameId] = {1}",
+                    userId,
+                    gameId)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+
+        return await _dbContext.Inventories
+            .SingleOrDefaultAsync(x => x.UserId == userId && x.GameId == gameId, cancellationToken);
     }
 
     private async Task<Domain.Entities.Inventory> EnsureInventoryExistsAsync(

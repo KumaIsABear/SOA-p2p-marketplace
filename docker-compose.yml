@@ -7,6 +7,7 @@ x-logging: &default-logging
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    platform: linux/amd64
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -28,6 +29,7 @@ services:
 
   sqlserver-init:
     image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    platform: linux/amd64
     restart: "no"
     logging: *default-logging
     depends_on:
@@ -303,6 +305,7 @@ services:
 
   wallet-seed:
     image: mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04
+    platform: linux/amd64
     restart: "no"
     logging: *default-logging
     depends_on:
