@@ -11,7 +11,7 @@ Core capabilities:
 
 ## 1. Prerequisites
 
-- **Docker Desktop** (Docker Compose v2) with at least **6 GB RAM** allocated.
+- **Docker Desktop** (Docker Compose v2).
 - **macOS (Apple Silicon M1/M2/M3/M4):** In Docker Desktop -> *Settings -> General*, enable **Use Rosetta for x86_64/amd64 emulation on Apple Silicon** so SQL Server 2022 (`platform: linux/amd64`) starts smoothly.
 - *(Optional, only for running xUnit tests locally)* **.NET 9 SDK** (or .NET 10 SDK with `DOTNET_ROLL_FORWARD=Major`).
 
@@ -37,8 +37,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-> **Environment & Secrets Hygiene:** Real `.env` files are excluded from Git. Running `./run.sh` or `run.bat` automatically copies `.env.example` -> `.env` with safe **local-only development defaults** so every core feature (Auth, Wallet, Multi-Game Inventory, Custodial Vault, FixedPrice, Auctions, Escrow, Disputes, HMAC Verification, Swagger, Grafana) runs immediately offline.
-> To test live **Google OAuth** or **ZaloPay Sandbox**, replace `.env` with the separately provided grading `.env` file and restart with `docker compose up -d`.
+> **Environment configuration:** `.env` is excluded from Git. Running `./run.sh` or `run.bat` automatically creates `.env` from `.env.example` with local development defaults. To enable **Google OAuth** or **ZaloPay Sandbox**, set `GOOGLE_CLIENT_ID` and `ZALOPAY_*` in `.env` and restart with `docker compose up -d`.
 
 ---
 
