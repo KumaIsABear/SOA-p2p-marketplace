@@ -74,7 +74,12 @@ goto MENU
 echo.
 echo [*] Dang khoi dong he thong...
 docker compose up -d
-if errorlevel 1 goto FAIL
+if errorlevel 1 (
+    echo [CANH BAO] Co container khoi dong cham, thu lai lan 2 sau 5 giay...
+    timeout /t 5 /nobreak >nul
+    docker compose up -d
+    if errorlevel 1 goto FAIL
+)
 goto WAIT_READY
 
 :RESET_DEMO
@@ -88,7 +93,12 @@ if errorlevel 1 goto FAIL
 echo.
 echo [*] Dang khoi dong lai he thong va tu dong seed data demo...
 docker compose up -d
-if errorlevel 1 goto FAIL
+if errorlevel 1 (
+    echo [CANH BAO] Co container khoi dong cham, thu lai lan 2 sau 5 giay...
+    timeout /t 5 /nobreak >nul
+    docker compose up -d
+    if errorlevel 1 goto FAIL
+)
 goto WAIT_READY
 
 :REBUILD_RESET_DEMO
@@ -102,7 +112,12 @@ if errorlevel 1 goto FAIL
 echo.
 echo [*] Dang build lai image moi va khoi dong he thong...
 docker compose up -d --build
-if errorlevel 1 goto FAIL
+if errorlevel 1 (
+    echo [CANH BAO] Co container khoi dong cham, thu lai lan 2 sau 5 giay...
+    timeout /t 5 /nobreak >nul
+    docker compose up -d
+    if errorlevel 1 goto FAIL
+)
 goto WAIT_READY
 
 :WAIT_READY

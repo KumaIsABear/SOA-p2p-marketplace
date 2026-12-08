@@ -56,17 +56,17 @@ fi
 case "$CHOICE" in
   1|--up)
     echo "[*] Starting services..."
-    docker compose up -d
+    docker compose up -d || { echo "[WARN] Slow cold-start detected, retrying docker compose up -d in 5s..."; sleep 5; docker compose up -d; }
     ;;
   2|--reset)
     echo "[*] Resetting database volumes and seeding fresh demo data..."
     docker compose down -v --remove-orphans
-    docker compose up -d
+    docker compose up -d || { echo "[WARN] Slow cold-start detected, retrying docker compose up -d in 5s..."; sleep 5; docker compose up -d; }
     ;;
   3|--rebuild)
     echo "[*] Rebuilding images, resetting volumes, and starting stack..."
     docker compose down -v --remove-orphans
-    docker compose up -d --build
+    docker compose up -d --build || { echo "[WARN] Slow cold-start detected, retrying docker compose up -d in 5s..."; sleep 5; docker compose up -d; }
     ;;
   0)
     exit 0
